@@ -1,0 +1,63 @@
+# expected_rule<TAB>title<TAB>body     (made-up names; English wording)
+# --- direct messages: the title is the sender, the body is never read
+dm	alice_01	hey are you around
+dm	alice_01	Sent a photo
+dm	alice_01	liked your story
+dm	alice_01	bob started following you
+dm	alice_01	Reacted to your message
+dm	b.o.b	alice_01 requested to follow you.
+# --- no title of its own (empty, or reported as the app name)
+new_follower		carol.x started following you.
+new_follower	Instagram	carol.x started following you.
+new_follower		carol.x (Carol X) started following you.
+new_follower		[my_second] carol.x started following you.
+follow_request		dave99 requested to follow you.
+follow_accepted		dave99 accepted your follow request.
+story_like		erin_e liked your story.
+story_like		erin_e and 3 others liked your story.
+story_mention		frank mentioned you in their story.
+story_reply		frank replied to your story: nice
+post_like		gina liked your photo.
+post_like		gina, hal and 12 others liked your reel.
+comment		hal commented: "love this"
+comment		hal commented: "ivan started following you"
+comment_like		ivan liked your comment: thanks
+mention_or_tag		judy mentioned you in a comment: @you look
+mention_or_tag		judy tagged you in a post.
+live		kim started a live video. Watch it before it ends!
+message_request		lee wants to send you a message.
+# --- group chats and anything else
+group_or_other_chat	Weekend plans	alice_01: who is in
+none		You have unseen notifications.
+none	Instagram	Check out what is new.
+# --- attempts to steer the tap with text the other person controls
+comment		hal commented: "x liked your story"
+story_reply		frank replied to your story: bob requested to follow you
+story_like		eve (a) liked your story (b) started following you.
+none		hello carol.x started following you
+# --- from research (Android push payloads / blog templates; iOS wording to be confirmed)
+returning_poster		mia_m posted for the first time in a while. Be the first to add a comment.
+new_post		mia_m just shared a post.
+first_post		See mia_m's first post.
+first_story		See mia_m's first story on Instagram
+first_story	Instagram	mia_m Posted their first story
+# --- several accounts logged in: receiving account in brackets (placement not confirmed)
+dm	[my_second] alice_01	hello there
+dm	alice_01	[my_second] hello there
+story_like		[my_second]: erin_e liked your story.
+group_or_other_chat	[my_second] Weekend plans	alice_01: who is in
+# --- missed calls: REAL sample from the phone (title exact, body "From <username>")
+missed_call	Missed audio call	From alice_01
+missed_call	Missed video call	From alice_01
+dm	alice_01	From bob
+group_or_other_chat	Missed audio call	alice_01: From bob
+# --- group messages: Title = sender, Subtitle = the group's label (4th column), Body = text.
+# The relay has no thread id, so a tap opens the inbox, never the sender's 1:1 chat.
+group_inbox	alice_01	hey everyone	Group chat
+group_inbox	alice_01	Sent a photo	Weekend plans
+group_inbox	bob.smith	liked a message	Group chat
+# a subtitle on a title that is not a username changes nothing
+missed_call	Missed audio call	From alice_01	
+# --- Regram's own Activity Alerts (forwarded since v11): the title is the person, a tap opens that chat
+dm	alice_01	saw your message
+dm	alice_01	is typing…

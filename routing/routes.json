@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "routing": true,
+  "badgeFromInstagram": true,
+  "forwardRegramNotifications": true,
+  "inAppMessages": "log",
+  "groupThreadRoute": "instagram://direct-thread?thread_id={threadId}",
+  "coldStartDelay": 2.5,
+  "warmDelay": 0.7,
+  "prefix": "^(?:\\[[^\\]]{1,40}\\]:?\\s*)?",
+  "actor": "([A-Za-z0-9._]{1,30})",
+  "more": "(?:\\s*\\([^)]{0,60}\\))?(?:,\\s*[A-Za-z0-9._]{1,30}){0,3}(?:\\s+and\\s+(?:\\d[\\d,.]*\\s+others?|[A-Za-z0-9._]{1,30}))?",
+  "rules": [
+    {
+      "name": "dm",
+      "title": "username",
+      "route": "https://ig.me/m/{title}"
+    },
+    {
+      "name": "follow_request",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+requested to follow you",
+      "route": "instagram://follow_requests"
+    },
+    {
+      "name": "follow_accepted",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+accepted your follow request",
+      "route": "instagram://user?username={1}"
+    },
+    {
+      "name": "new_follower",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+started following you",
+      "route": "instagram://user?username={1}"
+    },
+    {
+      "name": "story_mention",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+mentioned you in (?:their|a|his|her) story",
+      "route": "https://ig.me/m/{1}"
+    },
+    {
+      "name": "story_reply",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+(?:replied|reacted) to your story",
+      "route": "https://ig.me/m/{1}"
+    },
+    {
+      "name": "story_like",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+liked your story",
+      "route": "instagram://news"
+    },
+    {
+      "name": "comment_like",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+liked your comment",
+      "route": "instagram://news"
+    },
+    {
+      "name": "comment",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+(?:commented|replied to your comment)",
+      "route": "instagram://news"
+    },
+    {
+      "name": "mention_or_tag",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+(?:mentioned you|tagged you)",
+      "route": "instagram://news"
+    },
+    {
+      "name": "post_like",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+liked your (?:photo|video|post|reel|carousel)",
+      "route": "instagram://news"
+    },
+    {
+      "name": "live",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+(?:started a live video|is live)",
+      "route": "instagram://user?username={1}"
+    },
+    {
+      "name": "returning_poster",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+posted for the first time in a while",
+      "route": "instagram://user?username={1}"
+    },
+    {
+      "name": "new_post",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+just (?:shared|posted) ",
+      "route": "instagram://user?username={1}"
+    },
+    {
+      "name": "first_post",
+      "title": "nonuser",
+      "body": "{prefix}See {actor}['’]s first post",
+      "route": "instagram://user?username={1}"
+    },
+    {
+      "name": "first_story",
+      "title": "nonuser",
+      "body": "{prefix}See {actor}['’]s first story",
+      "route": "instagram://user?username={1}&launch_reel=1"
+    },
+    {
+      "name": "first_story",
+      "title": "nonuser",
+      "body": "{prefix}{actor}{more}\\s+posted their first story",
+      "route": "instagram://user?username={1}&launch_reel=1"
+    },
+    {
+      "name": "missed_call",
+      "title": "other",
+      "titleRegex": "^Missed (?:audio|video) call$",
+      "body": "^From {actor}\\s*$",
+      "route": "https://ig.me/m/{1}"
+    },
+    {
+      "name": "message_request",
+      "title": "nonuser",
+      "body": "(?:wants to send you a message|message request)",
+      "route": "instagram://direct-inbox"
+    },
+    {
+      "name": "group_or_other_chat",
+      "title": "other",
+      "route": "instagram://direct-inbox"
+    }
+  ]
+}

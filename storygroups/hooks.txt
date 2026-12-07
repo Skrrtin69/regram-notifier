@@ -1,0 +1,13 @@
+# Every method StoryGroups hooks, for tools/check_hooks.py.  ClassName  selector
+# Story composer footer ("Your story" / "Close friends" buttons and the groups pill)
+IGStoryPostCaptureStoryPreview.IGCreationStoryPostCaptureFooterView  storyButtonTapped
+IGStoryPostCaptureStoryPreview.IGCreationStoryPostCaptureFooterView  favoritesButtonTapped
+IGStoryPostCaptureStoryPreview.IGCreationStoryPostCaptureFooterView  layoutSubviews
+# Share sheet: groups row and the Share button gate
+IGPrivateStoriesShareSheetViewController  viewDidLayoutSubviews
+IGDSBottomButtonsView  _primaryButtonTapped:
+# Watching manual hide-list changes
+IGBlockActions.IGBlockActions  updateReelBlockStatusesWithBlockedReelUserPKs:unblockedReelUserPKs:source:entryPoint:completion:
+IGBlockActions.IGBlockActions  updateReelBlockStatusForUser:blockStatus:source:completion:
+# Regram settings entry
+RGSettings  buildRootSchema

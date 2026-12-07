@@ -1,0 +1,35 @@
+# Instance variables the in-app message source (src/RGNInApp.m) reads, for tools/check_ivars.py.
+# class <spaces> variable <spaces> first character of its type (@ = object, B = yes/no).
+# A name that stops resolving means that kind of message is described as "New message" or
+# "Sent an attachment" instead; nothing else is affected.
+IGDirectPublishedMessageContent           _text_string                       @
+IGDirectPublishedMessageContent           _text_sendSilently                 B
+IGDirectPublishedMessageContent           _link_linkContext                  @
+IGDirectPublishedMessageContent           _link_commentText                  @
+IGDirectPublishedMessageContent           _media                             @
+IGDirectPublishedMessageContent           _reshare_attachment                @
+IGDirectPublishedMessageContent           _threadActivity                    @
+IGDirectPublishedMessageContent           _xma                               @
+IGDirectPublishedMessageContent           _pollMessage                       @
+IGDirectPublishedMessageContent           _bloksXMA                          @
+IGDirectPublishedMessageContent           _progressiveImage                  @
+IGDirectPublishedMessageContent           _expiredPlaceholder_title          @
+IGDirectPublishedMessageContent           _messageTypeNotLocallyAvailable_placeholderTitle   @
+IGDirectPublishedMessageMedia             _permanentMedia_permanentMedia     @
+IGDirectPublishedMessageMedia             _visualMedia                       @
+IGDirectPublishedMessageMedia             _mediaPile                         @
+IGDirectPublishedMessageMedia             _thirdPartyAnimatedMedia_gif       @
+IGDirectPublishedMessageMedia             _sticker                           @
+IGDirectPublishedMessagePermanentMedia    _photo_photo                       @
+IGDirectPublishedMessagePermanentMedia    _video_video                       @
+IGDirectPublishedMessagePermanentMedia    _videoMemo_memoVideo               @
+IGDirectPublishedMessagePermanentMedia    _audio_audio                       @
+IGDirectPublishedMessagePermanentMedia    _file_file                         @
+IGDirectPublishedMessageVisualMediaInfo   _media                             @
+IGDirectPublishedMessageVisualMedia       _video_video                       @
+IGDirectPublishedMessageSharedAttachment  _sundial_sundialFeedItem           @
+IGDirectPublishedMessageSharedAttachment  _sundial_sundialAdItem             @
+IGDirectPublishedMessageSharedAttachment  _post_media                        @
+IGDirectPublishedMessageSharedAttachment  _story_story                       @
+IGDirectPublishedMessageSharedAttachment  _location_location                 @
+IGDirectPublishedMessageSharedAttachment  _statusReply                       @

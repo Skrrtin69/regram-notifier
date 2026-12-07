@@ -1,0 +1,22 @@
+# Build output and patched IPAs: never commit these
+build/
+out/
+packages/
+.theos/
+obj/
+*.ipa
+*.deb
+*.dylib
+
+# Files copied off a phone: they can contain chat names or account ids
+log.txt
+log.old.txt
+badge_check.txt
+known_accounts.plist
+data.json
+
+# Local tooling
+__pycache__/
+*.pyc
+.claude/
+.DS_Store

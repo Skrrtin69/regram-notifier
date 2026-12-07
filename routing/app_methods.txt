@@ -1,0 +1,5 @@
+# Methods the tap routing calls on Instagram (for tools/check_hooks.py)
+IGAppDelegate  application:openURL:options:
+IGAppDelegate  application:continueUserActivity:restorationHandler:
+IGAppDelegate  window
+IGAppCoordinator  userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:

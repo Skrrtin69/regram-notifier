@@ -1,0 +1,30 @@
+# Instagram methods the in-app message source (src/RGNInApp.m) calls, for tools/check_hooks.py.
+# A name that stops resolving means that source finds nothing and stays silent; the relay is unaffected.
+IGDirectBadgeService               receivedInboundUpdate
+IGDirectBadgeService               didUpdateBadgeCountsFromInboxPipe
+IGDirectCache                      publishedThreadSet
+IGDirectPublishedThread            threadId
+IGDirectPublishedThread            viewerId
+IGDirectPublishedThread            isUnread
+IGDirectPublishedThread            metadata
+IGDirectPublishedThread            displayName
+IGDirectPublishedThread            publishedMessageSet
+IGDirectPublishedMessageSet        count
+IGDirectPublishedMessageSet        objectAtIndexedSubscript:
+IGDirectPublishedMessage           metadata
+IGDirectPublishedMessage           content
+IGDirectPublishedMessageMetadata   serverId
+IGDirectPublishedMessageMetadata   messageId
+IGDirectPublishedMessageMetadata   senderPk
+IGDirectPublishedMessageMetadata   serverTimestamp
+IGDirectThreadMetadata             isMuted
+IGDirectThreadMetadata             isMessageRequest
+IGDirectThreadMetadata             isSpamRequest
+IGDirectThreadMetadata             isArchived
+IGDirectThreadMetadata             hasRestrictedUser
+IGDirectThreadMetadata             notificationPreviewHideMessageContentEnabled
+IGDirectThreadMetadata             folderType
+IGDirectThreadMetadata             hiddenChatInfo
+IGDirectPublishedThread            isOldMessageRequest
+IGDirectPublishedMessage           sendSilently
+IGDirectPublishedMessage           isHideInThread

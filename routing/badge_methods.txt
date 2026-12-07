@@ -1,0 +1,38 @@
+# Instagram methods the unread-chat reader (src/RGNUnread.m) calls, for tools/check_hooks.py.
+# If one of these stops resolving after an Instagram update, the reader simply finds nothing
+# and the badge falls back to plain once-per-chat counting; fix the name here and in RGNUnread.m.
+IGDirectCache                  publishedThreadSet
+IGDirectCache                  inboxMetadata
+IGDirectPublishedThreadSet     countByEnumeratingWithState:objects:count:
+IGDirectPublishedThread        isUnread
+IGDirectPublishedThread        isOldMessageRequest
+IGDirectPublishedThread        metadata
+IGDirectPublishedThread        displayName
+IGDirectThreadMetadata         isGroup
+IGDirectThreadMetadata         isMuted
+IGDirectThreadMetadata         isMessageRequest
+IGDirectThreadMetadata         isSpamRequest
+IGDirectThreadMetadata         isArchived
+IGDirectThreadMetadata         users
+IGDirectThreadMetadata         threadTitle
+# Properties counted when the inbox list and Instagram's number differ (and tried as extra rules)
+IGDirectThreadMetadata             hiddenChatInfo
+IGDirectThreadMetadata             folderType
+IGDirectThreadMetadata             customFolderId
+IGDirectThreadMetadata             isMarkedAsUnread
+IGDirectThreadMetadata             isMentionsMuted
+IGDirectThreadMetadata             isStale
+IGDirectThreadMetadata             hasLimitedThreadMetadata
+IGDirectThreadMetadata             isSelfThread
+IGDirectThreadMetadata             lockStatus
+IGDirectThreadMetadata             messageRequestType
+IGDirectThreadMetadata             isPinned
+IGDirectPublishedThread            primarySortingDate
+IGDirectPublishedThread            viewerId
+IGDirectPublishedThread            publishedMessageSet
+IGDirectPublishedMessageMetadata   senderPk
+IGDirectPublishedMessageMetadata   serverTimestamp
+# v15 evidence log (RGNUnread.m): chat code, newest message id; properties are read from ivars found at run time
+IGDirectPublishedThread            threadId
+IGDirectPublishedMessageMetadata   messageId
+IGDirectPublishedMessageMetadata   serverId

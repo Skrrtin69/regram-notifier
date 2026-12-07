@@ -94,9 +94,8 @@ tools/patch_ipa.sh path/to/Regram.ipa out/Regram_Notifier.ipa --with-storygroups
    - Regram's copy: notifications fully on.
    - The official app's copy: **Allow Notifications on and Notification Center on.** The
      Shortcuts trigger stops firing if it is off. Lock Screen, Banners, Sounds and Badges off.
-   - To keep the official app's copies off the Lock Screen too: Notifications > **Scheduled
-     Summary**, add the official Instagram to it, and when iOS asks about direct messages choose
-     **Turn Off**. The trigger still fires.
+   - To stop every message showing up twice, put the official app in a Scheduled Summary: see
+     [Avoiding double notifications](#avoiding-double-notifications) below.
 4. **Shortcuts**: make a new shortcut.
    - **Trigger**: *When I receive a notification from Instagram*. The picker shows two
      "Instagram" apps; choose **only the official one**. Turn **Automation on** and **Notify
@@ -114,6 +113,32 @@ someone DM you with the phone locked.
 
 Photos are not passed through by the Shortcuts trigger, so relayed notifications have no image
 previews.
+
+## Avoiding double notifications
+
+**The problem:** every Instagram message now arrives twice, once from the official Instagram app
+and once relayed by Regram.
+
+**What doesn't work:** switching the official app's notifications off. The Shortcuts trigger only
+fires for notifications iOS actually delivers, so with them off nothing gets relayed at all.
+Turning only *Notification Center* off has the same effect.
+
+**What works: a Scheduled Summary.** iOS then holds the official app's notifications back and
+shows them once a day as a summary. They never appear on their own, but they are still delivered,
+so the trigger still fires and Regram's copy shows up straight away.
+
+1. **Settings > Notifications > Scheduled Summary**: turn it on.
+2. Add the **official Instagram** app to it. Two apps called "Instagram" are listed; pick the
+   official one, not Regram.
+3. When iOS asks whether direct messages should still be delivered immediately (time-sensitive /
+   direct communication), choose **Turn Off**. Otherwise DMs skip the summary and you get doubles
+   again.
+4. Set the summary time to when you're asleep, e.g. **3 AM**. You'll find one summary of old
+   Instagram notifications in the morning; just swipe it away.
+
+Keep the official app's Notification Center switch **on** (step 3 of the setup above): the
+trigger stops firing without it. Confirmed on iOS 27.0.1: with this setup the relay keeps working and only
+Regram's notifications show up during the day.
 
 ## Files on the phone
 

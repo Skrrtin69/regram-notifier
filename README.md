@@ -3,7 +3,7 @@
 Notifications for a **sideloaded Regram** on a stock (non-jailbroken) iPhone.
 
 <p align="center">
-  <img src="docs/media/showcase.gif" width="300" alt="Locked iPhone: Regram's 'saw your message' and 'is typing' alerts arrive, then a DM with its text; tapping it opens Regram straight into that chat">
+  <img src="docs/media/showcase.gif" width="300" alt="Locked iPhone: Regram's 'saw your message' and 'is typing' alerts arrive, then a DM with its text; tapping it opens Regram straight into that chat; tapping an alert shows Regram's typing and seen history">
 </p>
 
 A sideloaded app signed with a free Apple ID cannot receive push notifications. This add-on

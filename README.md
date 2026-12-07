@@ -2,6 +2,14 @@
 
 Notifications for a **sideloaded Regram** on a stock (non-jailbroken) iPhone.
 
+**No jailbreak, no paid certificate, no TrollStore: it works with a free Apple ID** (tested with
+SideStore and the Regram *Duplicate* IPA).
+
+> **Who is this for?** If you sign the original Regram with a paid distribution certificate, or
+> install it with TrollStore, Regram already gets Instagram's push notifications and you don't
+> need this. With a **free Apple ID** it gets none: you only see the official Instagram app's
+> notifications, and tapping one opens the official app. This add-on fixes exactly that.
+
 <p align="center">
   <img src="docs/media/showcase.gif" width="300" alt="Locked iPhone: Regram's 'saw your message' and 'is typing' alerts arrive, then a DM with its text; tapping it opens Regram straight into that chat; tapping an alert shows Regram's typing and seen history">
 </p>

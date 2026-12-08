@@ -36,3 +36,6 @@ IGDirectPublishedMessageSharedAttachment  _statusReply                       @
 IGDirectPublishedMessagePermanentMedia    _video_overlayPhoto                @
 IGDirectPublishedMessagePermanentMedia    _videoMemo_videoMemoPhoto          @
 IGImageURL                                _url                               @
+# Account switching on tap (src/RGNAccounts.m)
+IGAppCoordinator                          _sessionManager                    @
+IGAuthenticator                           _accountSwitching                  @

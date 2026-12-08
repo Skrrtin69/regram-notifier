@@ -3,3 +3,9 @@ IGAppDelegate  application:openURL:options:
 IGAppDelegate  application:continueUserActivity:restorationHandler:
 IGAppDelegate  window
 IGAppCoordinator  userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:
+# Account switching on tap (src/RGNAccounts.m). A name that stops resolving means: no switch, the tap behaves as before.
+IGUserSessionManager  authenticator
+IGAuthenticator  currentUsersSortedByAccessTime
+IGAccountSwitcher  isForegroundUserEqualToUserWithPk:
+IGAccountSwitcher  canSwitchAccounts
+IGAccountSwitcher  switchToUserWithPK:destinationAppSurface:destinationURL:entryPoint:loggingData:

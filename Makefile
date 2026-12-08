@@ -7,7 +7,7 @@ export TARGET = iphone:clang:16.5:16.0
 
 include $(THEOS)/makefiles/common.mk
 LIBRARY_NAME = RegramNotifier
-RegramNotifier_FILES = src/RGNCore.m src/RGNApp.m src/RGNRouting.m src/RGNUnread.m src/RGNForward.m src/RGNInApp.m
+RegramNotifier_FILES = src/RGNCore.m src/RGNApp.m src/RGNRouting.m src/RGNUnread.m src/RGNForward.m src/RGNInApp.m src/RGNAccounts.m
 RegramNotifier_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -DRGN_FLAVOR='"ipa"'
 RegramNotifier_FRAMEWORKS = UIKit Foundation Intents UserNotifications
 RegramNotifier_INSTALL_PATH = @executable_path

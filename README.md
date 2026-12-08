@@ -61,7 +61,8 @@ belong to the wrong app. This add-on makes them Regram's, for free.
 - **Relays notifications** through a small Intents extension inside Regram ("Post Regram
   Notification" action in Shortcuts). Works with the phone locked.
 - **Tap routing**: a direct message opens that chat, a group message opens the group, follows
-  and likes open the right page. Rules live in a JSON file you can change without rebuilding
+  and likes open the right page. A notification for another of your accounts switches to that
+  account first, as the stock app does. Rules live in a JSON file you can change without rebuilding
   ([docs/ROUTING.md](docs/ROUTING.md)).
 - **Badge** that follows Instagram's own unread-chat count, so the relay never double-counts.
 - **While Regram is running**, it notices new messages itself and posts them with the full text
@@ -72,7 +73,7 @@ belong to the wrong app. This add-on makes them Regram's, for free.
 - **Pictures on notifications** while Regram runs in the background. With `inAppMessages`:
   `"post"` the notification arrives once, with the picture already on it; with `"log"` the
   picture is added a moment after the relayed notification. When Regram starts, recent photo
-  notifications that arrived while it was closed get their picture too. Pictures appear only
+  notifications (1:1 and group chats) that arrived while it was closed get their picture too. Pictures appear only
   where Instagram's own notification has one: a DM photo, a video's cover, or the cover of a
   shared post, reel or story. Never for view-once or disappearing media.
 - **Story Groups** (optional, separate dylib): pick a saved group of people to hide a story from
@@ -213,6 +214,7 @@ Everything is in **Files > On My iPhone > Instagram** (Regram's container):
 | `inAppMessages` | `"log"` | While Regram runs: `"post"` notifications for new messages itself, `"log"` only log them, `"off"`. |
 | `inAppBetweenOwnAccounts` | `true` | Also notify for messages between two of your own accounts. |
 | `photoPreviews` | `true` | While Regram runs, add the photo of a DM (or the cover of a video, shared post, reel or story) to its notification. |
+| `switchAccountOnTap` | `true` | A tap on a notification for another account that is logged in to Regram switches to that account first. |
 | `groupThreadRoute` | `instagram://direct-thread?thread_id={threadId}` | Where a tap on a group notification goes. |
 | `badgeEvidenceLog` | `false` | Diagnostic: log, per chat (as a 5-character code, never a name), why Instagram's count and the add-on's list differ, and write `badge_check.txt` (names, for you only). |
 | `badgePreferLeavingOut` | `""` | Diagnostic tie-break; leave empty unless you know why you need it. |
@@ -226,7 +228,8 @@ Everything is in **Files > On My iPhone > Instagram** (Regram's container):
   whose last message was a single emoji). In such cases the add-on doesn't use its own unread
   list, and the icon still shows Instagram's number. The only effect: while Regram is fully
   closed, a relayed message from an already-unread chat can add one extra.
-- **Second accounts**: notifications are relayed, but taps don't switch accounts.
+- **Second accounts**: a tap switches to the account the notification is for, if that account
+  is logged in to Regram too (`switchAccountOnTap`). Otherwise the app just opens as it is.
 - **Free Apple ID**: the 7-day re-sign by SideStore also re-signs the extension; check the
   shortcut afterwards (step 5).
 - **New Regram/Instagram versions**: re-run the patch script; its checks tell you what changed.

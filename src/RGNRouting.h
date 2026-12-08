@@ -13,6 +13,10 @@ void RGNRoutingSetup(void);
 // matching page. Safe to call twice for the same tap (both delegates may report it).
 // Never throws; any failure leaves the app simply open, as before routing existed.
 void RGNRouteTappedNotification(UNNotification *notification);
+// RGNAccounts.m: if the notification is for another account that is logged in to this app,
+// switch to it (Instagram's own switcher) before done runs. Main queue. done(YES) = switched.
+void RGNSwitchAccountForTap(UNNotificationContent *content, void (^done)(BOOL switched));
+void RGNAccountsLogStatus(void);
 
 // A true/false setting from routes.json (or the built-in defaults). Cached for a few seconds.
 BOOL RGNSettingBool(NSString *key, BOOL fallback);

@@ -326,7 +326,11 @@ void RGNRouteTappedNotification(UNNotification *notification) {
         }
         RGNLog(@"routing: title %lu chars, body %lu chars -> rule %@ (%@)%@", (unsigned long)content.title.length,
                (unsigned long)content.body.length, rule, source, route ? @"" : @": no page to open, app just opens");
-        if (!route) return;
+        // v20: a notification for another logged-in account switches to it first (RGNAccounts.m),
+        // also when there is no page to open.
+        BOOL namesAccount = content.userInfo[@"regramnotifier.account"] != nil ||
+                            [content.title hasPrefix:@"["] || [content.body hasPrefix:@"["];
+        if (!route && !namesAccount) return;
 
         double coldDelay = RGNNumber(config, @"coldStartDelay", 2.5, 0.5, 15);
         double warmDelay = RGNNumber(config, @"warmDelay", 0.7, 0.1, 5);
@@ -334,8 +338,10 @@ void RGNRouteTappedNotification(UNNotification *notification) {
         __block void (^attempt)(void) = nil;
         __block void (^strongAttempt)(void) = ^{
             if (RGNAppLooksReady(coldDelay, warmDelay)) {
-                RGNDeliver(route, rule, templateRoute);
                 strongAttempt = nil;
+                RGNSwitchAccountForTap(content, ^(BOOL switched) {
+                    if (route) RGNDeliver(route, rule, templateRoute);
+                });
                 return;
             }
             if (CFAbsoluteTimeGetCurrent() - started > 20) {

@@ -655,17 +655,22 @@ static void RGNPhotoCatchUp(NSString *why) {
         for (UNNotification *n in delivered) {
             UNNotificationContent *c = n.request.content;
             if (!RGNIsOurs(n) || c.attachments.count) continue;
-            if (c.userInfo[kRGNInAppKey] || c.userInfo[RGN_GROUP_KEY] || c.subtitle.length) continue;     // relayed 1:1 only
+            if (c.userInfo[kRGNInAppKey]) continue;                                                      // relayed ones only
             if (c.userInfo[@"regramnotifier.catchup"]) continue;
             NSTimeInterval age = -[n.date timeIntervalSinceNow];
             if (age < 8 || age > 24 * 3600) continue;            // fresh ones are handled live
-            if (![c.userInfo[kRGNSenderKey] isKindOfClass:[NSString class]]) continue;
+            // A 1:1 message names its sender in the userInfo; a group message has the sender as
+            // its title and the group's label as subtitle.
+            BOOL group = c.userInfo[RGN_GROUP_KEY] != nil;
+            if (group ? RGNSenderFromTitle(c.title) == nil : ![c.userInfo[kRGNSenderKey] isKindOfClass:[NSString class]]) continue;
+            if (!group && c.subtitle.length) continue;
             if (wanted.count < 40) [wanted addObject:n];
         }
         if (!wanted.count) return;
         @try {
             // person (lowercase) -> the 1:1 chats with exactly that person (one per logged-in account)
             NSMutableDictionary<NSString *, NSMutableArray *> *chats = [NSMutableDictionary dictionary];
+            NSMutableArray *groups = [NSMutableArray array];                 // group chats (v20)
             for (id cache in RGNKnownInboxCaches()) {
                 id set = [cache respondsToSelector:@selector(publishedThreadSet)] ? [cache publishedThreadSet] : nil;
                 if (![set conformsToProtocol:@protocol(NSFastEnumeration)]) continue;
@@ -674,7 +679,8 @@ static void RGNPhotoCatchUp(NSString *why) {
                     if (++looked > 3000) break;
                     BOOL isGroup = NO;
                     NSString *title = RGNChatTitleForThread(thread, &isGroup);
-                    if (isGroup || !title.length) continue;
+                    if (isGroup) { if (groups.count < 1000) [groups addObject:thread]; continue; }
+                    if (!title.length) continue;
                     NSMutableArray *list = chats[title.lowercaseString];
                     if (!list) chats[title.lowercaseString] = list = [NSMutableArray array];
                     [list addObject:thread];
@@ -682,12 +688,37 @@ static void RGNPhotoCatchUp(NSString *why) {
             }
             NSInteger matched = 0;
             for (UNNotification *n in wanted) {
-                NSString *person = [n.request.content.userInfo[kRGNSenderKey] lowercaseString];
+                NSDictionary *nInfo = n.request.content.userInfo;
                 NSTimeInterval shown = n.date.timeIntervalSince1970;
                 id message = nil; double sentAt = 0; id threadOf = nil;
-                for (id thread in chats[person]) {
-                    double t = 0; id m = RGNMessageAt(thread, shown, &t);
-                    if (m && t > sentAt) { message = m; sentAt = t; threadOf = thread; }
+                if (nInfo[RGN_GROUP_KEY]) {
+                    // A group message: the group must have that name (or the notification only says
+                    // "Group chat"), its newest incoming message at that time must be from the person
+                    // in the title, and exactly ONE group may fit; otherwise nothing is attached.
+                    NSString *sender = RGNSenderFromTitle(n.request.content.title);
+                    NSString *label = [nInfo[RGN_GROUP_KEY] isKindOfClass:[NSString class]] ? nInfo[RGN_GROUP_KEY] : @"";
+                    BOOL generic = [label caseInsensitiveCompare:@"Group chat"] == NSOrderedSame;
+                    NSInteger fits = 0;
+                    for (id thread in groups) {
+                        BOOL g = NO;
+                        NSString *title = RGNChatTitleForThread(thread, &g);
+                        if (!generic && (!title.length || [title caseInsensitiveCompare:label] != NSOrderedSame)) continue;
+                        double t = 0; id m = RGNMessageAt(thread, shown, &t);
+                        if (!m || shown - t > 180) continue;
+                        id mm = [m respondsToSelector:@selector(metadata)] ? [m metadata] : nil;
+                        NSString *pk = [mm respondsToSelector:@selector(senderPk)] ? RGNString([mm senderPk]) : nil;
+                        id tm = [thread respondsToSelector:@selector(metadata)] ? [thread metadata] : nil;
+                        NSString *from = RGNUsernameForPk(tm, pk);
+                        if (!from.length || !sender.length || [from caseInsensitiveCompare:sender] != NSOrderedSame) continue;
+                        fits++; message = m; sentAt = t; threadOf = thread;
+                    }
+                    if (fits != 1) continue;
+                } else {
+                    NSString *person = [nInfo[kRGNSenderKey] lowercaseString];
+                    for (id thread in chats[person]) {
+                        double t = 0; id m = RGNMessageAt(thread, shown, &t);
+                        if (m && t > sentAt) { message = m; sentAt = t; threadOf = thread; }
+                    }
                 }
                 if (!message || shown - sentAt > 180) continue;
                 if (RGNSilencedReason(threadOf, message)) continue;
@@ -726,7 +757,7 @@ static void RGNPhotoCatchUp(NSString *why) {
                     }];
                 });
             }
-            RGNLog(@"photo: catch-up (%@): %ld waiting notification(s) of 1:1 chats without a picture, %ld matched a picture message",
+            RGNLog(@"photo: catch-up (%@): %ld waiting message notification(s) without a picture, %ld matched a picture message",
                    why, (long)wanted.count, (long)matched);
         } @catch (NSException *e) { RGNLog(@"photo: catch-up failed (%@)", e.name); }
     }];

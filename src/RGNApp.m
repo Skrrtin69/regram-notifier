@@ -623,6 +623,8 @@ __attribute__((constructor)) static void RGNInit(void) {
             RGNLog(@"app finished launching (%@)",
                    [UIApplication sharedApplication].applicationState == UIApplicationStateBackground ? @"in the background" : @"foreground");
             RGNSelfCheck();
+            // v20: can Instagram's account switcher be reached (for taps on another account's notification)?
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ RGNAccountsLogStatus(); });
         }];
         [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
                     usingBlock:^(NSNotification *note) { RGNDidBecomeActive(); }];

@@ -18,8 +18,40 @@ A sideloaded app signed with a free Apple ID cannot receive push notifications. 
 works around that: the official Instagram app (installed alongside, with its notifications
 hidden) still receives the pushes, a **Shortcuts automation** hands each one to Regram, and
 Regram posts it as its **own local notification**. A tap opens Regram directly, on the right chat.
+**Both apps can be fully closed** (swiped away): the official app still receives the push, and
+Shortcuts starts Regram's extension on its own.
 
 Not affiliated with Instagram, Meta, or the Regram developer.
+
+## Compared with the other ways to run Regram
+
+| | Free Apple ID, no add-on | **Free Apple ID + Regram Notifier** | Paid certificate | TrollStore / jailbreak |
+|---|:---:|:---:|:---:|:---:|
+| Costs nothing | ✅ | ✅ | ❌ yearly fee | ✅ |
+| Works on current iOS, any iPhone | ✅ | ✅ | ✅ | ❌ only some iOS versions |
+| Notifications with Regram fully closed | ⚠️ only the official app's | ✅ | ✅ | ✅ |
+| Notification belongs to Regram (its icon, its banner) | ❌ | ✅ | ✅ | ✅ |
+| Tap opens Regram | ❌ opens the official app¹ | ✅ | ✅ | ✅ |
+| Tap opens the right chat | ❌¹ | ✅ | ✅ | ✅ |
+| Message text in the notification | ✅ (official app) | ✅ | ✅ | ✅ |
+| Photo previews in the notification | ✅ (official app) | ❌ | ✅ | ✅ |
+| Unread badge on Regram's icon | ❌ | ✅ | ✅ | ✅ |
+| Regram's "saw your message" / "is typing" alerts, Regram in the background | ❌ don't show up² | ✅ | ✅ | ✅ |
+| Those alerts with Regram swiped away | ❌ | ❌³ | ❌³ | ❌³ |
+| Calls ring in Regram | ❌ | ❌ ring in the official app | ⚠️ depends on the certificate | ✅ |
+| Needs the official Instagram app installed | ✅ yes | ✅ yes | ❌ no | ❌ no |
+| Re-sign every 7 days | ⚠️ yes (SideStore does it) | ⚠️ yes (SideStore does it) | ❌ once a year | ❌ never |
+
+¹ A Shortcuts automation can bounce you from the official app into Regram after a tap, but the
+official app opens first.
+² Tested on Regram 7.3 Duplicate with a free Apple ID: Regram creates the alerts, but they never
+appear. This add-on forwards them so they do.
+³ Nobody gets these with Regram killed: they come from Regram itself, not from Instagram's
+servers, so Regram has to be running. Regram's *Run in Background* option (Silent Audio or
+Location) keeps it alive while it's in the app switcher, at the cost of battery.
+
+In short: with a free Apple ID you already *get* notifications from the official app, but they
+belong to the wrong app. This add-on makes them Regram's, for free.
 
 ## What it does
 

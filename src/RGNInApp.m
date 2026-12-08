@@ -271,10 +271,18 @@ static void RGNCompareWithRelay(NSString *chatTitle, BOOL isGroup, NSDate *detec
     });
 }
 
+// (photo section, below) keeps a downloaded picture for a chat's notification and places it.
+static void RGNPhotoRegister(NSString *thread, NSString *file, NSString *tag, NSString *attachedId);
+
 // line = what the notification says (the message text or "Sent a reel"); groupSender = the
 // sending member's username in a group, when it could be resolved.
+// pictureFile/pictureKind (v18): a picture that is already downloaded ("photo" = the message's
+// own, "avatar" = the sender's profile picture), so that the notification arrives WITH it.
+// Such a notification is marked "complete": the relay's copy then leaves it alone instead of
+// replacing it (see RGNCore.m), so nothing visibly changes after it appeared.
 static void RGNPostInApp(NSString *chatTitle, BOOL isGroup, NSString *threadId, NSString *viewer, NSString *tag,
-                         NSString *line, NSString *groupSender) {
+                         NSString *line, NSString *groupSender, NSString *pictureFile, NSString *pictureKind) {
+    BOOL isPhoto = pictureFile && [pictureKind isEqualToString:@"photo"];
     if (!chatTitle) { RGNLog(@"inapp: %@: not posted (chat could not be named)", tag); return; }
     // A group has its own stack, named after the group: never the stack of a person.
     NSString *thread = isGroup ? RGNGroupThread(chatTitle) : RGNThreadForTitle(chatTitle);
@@ -286,6 +294,7 @@ static void RGNPostInApp(NSString *chatTitle, BOOL isGroup, NSString *threadId, 
             NSTimeInterval age = -[n.date timeIntervalSinceNow];
             if ([n.request.content.threadIdentifier isEqualToString:thread] && age < 90) {
                 RGNLog(@"inapp: %@: not posted, the relay already showed this chat %.0f s ago", tag, age);
+                if (isPhoto) RGNPhotoRegister(thread, pictureFile, tag, nil);      // goes onto the relay's copy
                 return;
             }
             // A group's relay names the group only as Instagram labels it ("Group chat" when it
@@ -294,6 +303,7 @@ static void RGNPostInApp(NSString *chatTitle, BOOL isGroup, NSString *threadId, 
             NSDictionary *theirs = n.request.content.userInfo;
             if (isGroup && theirs[RGN_GROUP_KEY] && !theirs[kRGNThreadIdKey] && age < 15) {
                 RGNLog(@"inapp: %@: not posted, the relay already showed a group message %.0f s ago", tag, age);
+                if (isPhoto) RGNPhotoRegister(n.request.content.threadIdentifier, pictureFile, tag, nil);
                 return;
             }
         }
@@ -310,11 +320,31 @@ static void RGNPostInApp(NSString *chatTitle, BOOL isGroup, NSString *threadId, 
         NSString *sender = RGNSenderFromTitle(chatTitle);
         if (sender && !isGroup) info[kRGNSenderKey] = sender;
         if (isGroup) info[RGN_GROUP_KEY] = chatTitle;
+        BOOL withPicture = NO;
+        if (pictureFile) {
+            // The attachment moves the file into the notification store, so hand it a copy.
+            NSString *copy = [pictureFile stringByAppendingFormat:@".%@.jpg", [[NSUUID UUID].UUIDString substringToIndex:8]];
+            UNNotificationAttachment *att = nil;
+            if ([[NSFileManager defaultManager] copyItemAtPath:pictureFile toPath:copy error:nil])
+                att = [UNNotificationAttachment attachmentWithIdentifier:isPhoto ? @"photo" : @"avatar" URL:[NSURL fileURLWithPath:copy]
+                                                                 options:@{UNNotificationAttachmentOptionsTypeHintKey: @"public.jpeg"} error:nil];
+            if (att) {
+                content.attachments = @[att];
+                info[@"regramnotifier.complete"] = @1;
+                if (!isPhoto) info[@"regramnotifier.avatarTried"] = @1;
+                withPicture = YES;
+            }
+        }
         content.userInfo = info;
         NSString *ident = [kRGNIdPrefix stringByAppendingString:[NSUUID UUID].UUIDString];
         [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:ident content:content trigger:nil]
                  withCompletionHandler:^(NSError *error) {
-            RGNLog(@"inapp: %@: posted by Regram itself%@", tag, error ? [NSString stringWithFormat:@" FAILED %@ %ld", error.domain, (long)error.code] : @"");
+            RGNLog(@"inapp: %@: posted by Regram itself%@%@", tag,
+                   withPicture ? (isPhoto ? @", with the message's picture already on it" : @", with the sender's profile picture already on it") : @"",
+                   error ? [NSString stringWithFormat:@" FAILED %@ %ld", error.domain, (long)error.code] : @"");
+            // Safety net for a photo: kept 90 s and put back if anything replaces the notification
+            // without it; if it could not be attached above, it is placed the old way.
+            if (isPhoto && !error) RGNPhotoRegister(thread, pictureFile, tag, withPicture ? ident : nil);
         }];
     }];
 }
@@ -473,6 +503,12 @@ static void RGNPhotoTryAttach(NSString *thread, NSString *tag, NSInteger attempt
         content.attachments = @[att];
         content.sound = nil;                                 // it already alerted once
         if (@available(iOS 15.0, *)) content.interruptionLevel = UNNotificationInterruptionLevelPassive;
+        if (content.userInfo[kRGNInAppKey] && !content.userInfo[@"regramnotifier.merged"]) {
+            // Regram's own notification is now finished: the relay's copy must leave it alone.
+            NSMutableDictionary *info = [content.userInfo mutableCopy];
+            info[@"regramnotifier.complete"] = @1;
+            content.userInfo = info;
+        }
         [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:best.request.identifier content:content trigger:nil]
                  withCompletionHandler:^(NSError *error) {
             RGNLog(@"photo: %@: picture put on the %@ notification%@", label,
@@ -482,23 +518,43 @@ static void RGNPhotoTryAttach(NSString *thread, NSString *tag, NSInteger attempt
     }];
 }
 
-// Called for each detected new message that Instagram would notify about.
-static void RGNPhotoForEvent(id message, NSString *chatTitle, BOOL isGroup, BOOL hideContent, NSString *tag) {
-    if (hideContent || !chatTitle || !RGNSettingBool(@"photoPreviews", YES)) return;
+// The address of the picture a message should show, or nil (no picture, hidden, switched off).
+static NSURL *RGNPhotoURLOfMessage(id message, BOOL hideContent, NSString *tag) {
+    if (hideContent || !RGNSettingBool(@"photoPreviews", YES)) return nil;
     id photo = RGNPhotoObjectForMessage(message);
-    if (!photo) return;
+    if (!photo) return nil;
     NSURL *url = RGNPhotoURL(photo);
     NSString *scheme = url.scheme.lowercaseString;
     if (!url || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
         RGNLog(@"photo: %@: the message has a picture but its address could not be read", tag);
-        return;
+        return nil;
     }
-    NSString *thread = isGroup ? RGNGroupThread(chatTitle) : RGNThreadForTitle(chatTitle);
+    return url;
+}
+
+// Keeps a downloaded picture for this stack's notification and starts placing it. attachedId =
+// the notification that already carries it (then this is only the 90 s safety net), or nil.
+static void RGNPhotoRegister(NSString *thread, NSString *file, NSString *tag, NSString *attachedId) {
+    if (!thread || !file) return;
+    NSDictionary *old = nil;
+    NSMutableDictionary *entry = [@{@"file": file, @"time": [NSDate date]} mutableCopy];
+    if (attachedId) { entry[@"attached"] = @YES; entry[@"id"] = attachedId; }
+    @synchronized ([RGNIntentHandler class]) {
+        if (!gRGNPhotos) gRGNPhotos = [NSMutableDictionary dictionary];
+        old = gRGNPhotos[thread];
+        gRGNPhotos[thread] = entry;
+    }
+    if (old && ![old[@"file"] isEqualToString:file]) [[NSFileManager defaultManager] removeItemAtPath:old[@"file"] error:nil];
+    RGNPhotoTryAttach(thread, tag, 0);
+}
+
+// Downloads a picture and saves it as a JPEG; done(file) or done(nil), on any queue.
+static void RGNDownloadPicture(NSURL *url, NSString *tag, void (^done)(NSString *file)) {
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReturnCacheDataElseLoad timeoutInterval:20];
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)response statusCode] : 0;
         UIImage *image = data.length ? [UIImage imageWithData:data] : nil;
-        if (!image) { RGNLog(@"photo: %@: download failed (HTTP %ld%@)", tag, (long)status, error ? [NSString stringWithFormat:@", %@ %ld", error.domain, (long)error.code] : @""); return; }
+        if (!image) { RGNLog(@"photo: %@: download failed (HTTP %ld%@)", tag, (long)status, error ? [NSString stringWithFormat:@", %@ %ld", error.domain, (long)error.code] : @""); done(nil); return; }
         // Re-encoded as JPEG, at most 1080 px on the long side: notifications show any size,
         // and this way a WebP or HEIC original is never a problem.
         CGSize size = image.size; CGFloat longSide = MAX(size.width, size.height), scale = longSide > 1080 ? 1080 / longSide : 1;
@@ -511,17 +567,19 @@ static void RGNPhotoForEvent(id message, NSString *chatTitle, BOOL isGroup, BOOL
         }
         NSData *jpeg = UIImageJPEGRepresentation(image, 0.85);
         NSString *file = [RGNPhotoFolder() stringByAppendingPathComponent:[[NSUUID UUID].UUIDString stringByAppendingString:@".jpg"]];
-        if (![jpeg writeToFile:file atomically:YES]) { RGNLog(@"photo: %@: could not save the picture", tag); return; }
-        NSDictionary *old = nil;
-        @synchronized ([RGNIntentHandler class]) {
-            if (!gRGNPhotos) gRGNPhotos = [NSMutableDictionary dictionary];
-            old = gRGNPhotos[thread];
-            gRGNPhotos[thread] = [@{@"file": file, @"time": [NSDate date]} mutableCopy];
-        }
-        if (old) [[NSFileManager defaultManager] removeItemAtPath:old[@"file"] error:nil];
-        RGNLog(@"photo: %@: picture downloaded (%lu KB), looking for its notification", tag, (unsigned long)(jpeg.length / 1024));
-        RGNPhotoTryAttach(thread, tag, 0);
+        if (![jpeg writeToFile:file atomically:YES]) { RGNLog(@"photo: %@: could not save the picture", tag); done(nil); return; }
+        RGNLog(@"photo: %@: picture downloaded (%lu KB)", tag, (unsigned long)(jpeg.length / 1024));
+        done(file);
     }] resume];
+}
+
+// LOG mode (Regram posts nothing itself): the picture goes onto the relay's notification.
+static void RGNPhotoForEvent(id message, NSString *chatTitle, BOOL isGroup, BOOL hideContent, NSString *tag) {
+    if (!chatTitle) return;
+    NSURL *url = RGNPhotoURLOfMessage(message, hideContent, tag);
+    if (!url) return;
+    NSString *thread = isGroup ? RGNGroupThread(chatTitle) : RGNThreadForTitle(chatTitle);
+    RGNDownloadPicture(url, tag, ^(NSString *file) { if (file) RGNPhotoRegister(thread, file, tag, nil); });
 }
 
 #pragma mark - Profile pictures on everything else (v17)
@@ -638,6 +696,162 @@ static void RGNAvatarPass(void) {
                 }];
             });
         }
+    }];
+}
+
+#pragma mark - One notification, picture included (v18)
+
+// POST mode: Regram's own notification waits for its picture (the message's own, else the
+// sender's profile picture) for at most 2 seconds and is then posted once, complete. No
+// second version of it follows: the relay's copy leaves a complete notification alone.
+static void RGNPostInAppWithPicture(id message, NSString *chatTitle, BOOL isGroup, NSString *threadId, NSString *viewer,
+                                    NSString *tag, NSString *line, NSString *groupSender, BOOL hideContent) {
+    NSURL *url = chatTitle ? RGNPhotoURLOfMessage(message, hideContent, tag) : nil;
+    NSString *person = isGroup ? groupSender : chatTitle;
+    id user = (!url && person.length && RGNSettingBool(@"avatarPreviews", YES)) ? RGNKnownUsers()[person.lowercaseString] : nil;
+    if (!chatTitle || (!url && !user)) { RGNPostInApp(chatTitle, isGroup, threadId, viewer, tag, line, groupSender, nil, nil); return; }
+    NSString *thread = isGroup ? RGNGroupThread(chatTitle) : RGNThreadForTitle(chatTitle);
+    NSObject *lock = [NSObject new];
+    __block BOOL posted = NO;
+    void (^deliver)(NSString *, NSString *, BOOL) = ^(NSString *file, NSString *kind, BOOL deadline) {
+        BOOL first = NO;
+        @synchronized (lock) { first = !posted; posted = YES; }
+        if (first) {
+            if (deadline) RGNLog(@"inapp: %@: the picture was not ready within 2 s, posting without it", tag);
+            RGNPostInApp(chatTitle, isGroup, threadId, viewer, tag, line, groupSender, file, file ? kind : nil);
+        } else if (file && [kind isEqualToString:@"photo"]) {
+            RGNPhotoRegister(thread, file, tag, nil);           // late: it is added to what was posted
+        }
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ deliver(nil, nil, YES); });
+    if (url) RGNDownloadPicture(url, tag, ^(NSString *file) { deliver(file, @"photo", NO); });
+    else RGNAvatarFile(person, user, ^(NSString *file) { deliver(file, @"avatar", NO); });
+}
+
+#pragma mark - Catch-up after a start (v18)
+
+// Notifications that were relayed while Regram was not running have no picture. When Regram
+// starts (also when iOS starts it in the background), the recent ones of 1:1 chats are matched
+// to their message and get its picture. The match is strict so that a picture never lands on
+// another message's notification: the chat is the one with exactly that person, the message is
+// the newest incoming one that existed when the notification appeared (at most 3 minutes
+// before it), and only if THAT message is a photo / video / shared post is anything attached.
+
+static double RGNSeconds(id value) {
+    double t = RGNTime(value);
+    if (t > 1e17) return t / 1e9;         // nanoseconds
+    if (t > 1e14) return t / 1e6;         // microseconds
+    if (t > 1e11) return t / 1e3;         // milliseconds
+    return t;
+}
+
+// The newest incoming message of a thread sent at or before `when` (+5 s), or nil.
+static id RGNMessageAt(id thread, NSTimeInterval when, double *sentAt) {
+    id set = [thread respondsToSelector:@selector(publishedMessageSet)] ? [thread publishedMessageSet] : nil;
+    if (![set respondsToSelector:@selector(count)] || ![set respondsToSelector:@selector(objectAtIndexedSubscript:)]) return nil;
+    NSUInteger n = [set count];
+    if (!n || n > 100000) return nil;
+    NSString *viewer = [thread respondsToSelector:@selector(viewerId)] ? RGNString([thread viewerId]) : nil;
+    if (!viewer) return nil;
+    id best = nil; double bestTime = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        if (n > 400 && i >= 200 && i < n - 200) { i = n - 200; }          // only both ends of a long list
+        id message = [set objectAtIndexedSubscript:i];
+        id meta = [message respondsToSelector:@selector(metadata)] ? [message metadata] : nil;
+        NSString *sender = [meta respondsToSelector:@selector(senderPk)] ? RGNString([meta senderPk]) : nil;
+        if (!sender || [sender isEqualToString:viewer]) continue;
+        double t = [meta respondsToSelector:@selector(serverTimestamp)] ? RGNSeconds([meta serverTimestamp]) : 0;
+        if (t < 1e9 || t > when + 5) continue;
+        if (t > bestTime) { best = message; bestTime = t; }
+    }
+    if (sentAt) *sentAt = bestTime;
+    return best;
+}
+
+static void RGNPhotoCatchUp(NSString *why) {
+    if (!RGNSettingBool(@"photoPreviews", YES)) return;
+    UNUserNotificationCenter *center = RGNNotificationCenter();
+    [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
+        NSMutableArray<UNNotification *> *wanted = [NSMutableArray array];
+        for (UNNotification *n in delivered) {
+            UNNotificationContent *c = n.request.content;
+            NSArray *atts = c.attachments;
+            if (!RGNIsOurs(n) || (atts.count && ![[atts.firstObject identifier] isEqualToString:@"avatar"])) continue;
+            if (c.userInfo[kRGNInAppKey] || c.userInfo[RGN_GROUP_KEY] || c.subtitle.length) continue;     // relayed 1:1 only
+            if (c.userInfo[@"regramnotifier.catchup"]) continue;
+            NSTimeInterval age = -[n.date timeIntervalSinceNow];
+            if (age < 8 || age > 24 * 3600) continue;            // fresh ones are handled live
+            if (![c.userInfo[kRGNSenderKey] isKindOfClass:[NSString class]]) continue;
+            if (wanted.count < 40) [wanted addObject:n];
+        }
+        if (!wanted.count) return;
+        @try {
+            // person (lowercase) -> the 1:1 chats with exactly that person (one per logged-in account)
+            NSMutableDictionary<NSString *, NSMutableArray *> *chats = [NSMutableDictionary dictionary];
+            for (id cache in RGNKnownInboxCaches()) {
+                id set = [cache respondsToSelector:@selector(publishedThreadSet)] ? [cache publishedThreadSet] : nil;
+                if (![set conformsToProtocol:@protocol(NSFastEnumeration)]) continue;
+                NSInteger looked = 0;
+                for (id thread in set) {
+                    if (++looked > 3000) break;
+                    BOOL isGroup = NO;
+                    NSString *title = RGNChatTitleForThread(thread, &isGroup);
+                    if (isGroup || !title.length) continue;
+                    NSMutableArray *list = chats[title.lowercaseString];
+                    if (!list) chats[title.lowercaseString] = list = [NSMutableArray array];
+                    [list addObject:thread];
+                }
+            }
+            NSInteger matched = 0;
+            for (UNNotification *n in wanted) {
+                NSString *person = [n.request.content.userInfo[kRGNSenderKey] lowercaseString];
+                NSTimeInterval shown = n.date.timeIntervalSince1970;
+                id message = nil; double sentAt = 0; id threadOf = nil;
+                for (id thread in chats[person]) {
+                    double t = 0; id m = RGNMessageAt(thread, shown, &t);
+                    if (m && t > sentAt) { message = m; sentAt = t; threadOf = thread; }
+                }
+                if (!message || shown - sentAt > 180) continue;
+                if (RGNSilencedReason(threadOf, message)) continue;
+                id meta = [threadOf respondsToSelector:@selector(metadata)] ? [threadOf metadata] : nil;
+                BOOL hide = [meta respondsToSelector:@selector(notificationPreviewHideMessageContentEnabled)] && [meta notificationPreviewHideMessageContentEnabled];
+                // And the notification must say what that message says ("Sent a photo" ...): a text
+                // notification that was merely relayed late never gets a later message's picture.
+                NSString *kind = nil;
+                NSString *line = RGNLineForMessage(message, hide, &kind);          // never logged
+                NSString *body = n.request.content.body ?: @"";
+                if (!line.length || ![body.lowercaseString hasPrefix:line.lowercaseString]) continue;
+                NSURL *url = RGNPhotoURLOfMessage(message, hide, @"catch-up");
+                if (!url) continue;
+                matched++;
+                NSString *ident = n.request.identifier;
+                RGNDownloadPicture(url, @"catch-up", ^(NSString *file) {
+                    if (!file) return;
+                    UNNotificationAttachment *att = [UNNotificationAttachment attachmentWithIdentifier:@"photo" URL:[NSURL fileURLWithPath:file]
+                        options:@{UNNotificationAttachmentOptionsTypeHintKey: @"public.jpeg"} error:nil];
+                    if (!att) { [[NSFileManager defaultManager] removeItemAtPath:file error:nil]; return; }
+                    // Look again right before replacing: it may have been opened or cleared meanwhile.
+                    [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *now) {
+                        for (UNNotification *m in now) {
+                            NSArray *has = m.request.content.attachments;
+                            if (![m.request.identifier isEqualToString:ident] || (has.count && ![[has.firstObject identifier] isEqualToString:@"avatar"])) continue;
+                            UNMutableNotificationContent *mc = [m.request.content mutableCopy];
+                            mc.attachments = @[att];
+                            mc.sound = nil;
+                            if (@available(iOS 15.0, *)) mc.interruptionLevel = UNNotificationInterruptionLevelPassive;
+                            NSMutableDictionary *info = [mc.userInfo mutableCopy]; info[@"regramnotifier.catchup"] = @1; mc.userInfo = info;
+                            [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:ident content:mc trigger:nil]
+                                     withCompletionHandler:^(NSError *error) {
+                                RGNLog(@"photo: catch-up: picture put on a notification that arrived while Regram was not running%@",
+                                       error ? [NSString stringWithFormat:@" FAILED %@ %ld", error.domain, (long)error.code] : @"");
+                            }];
+                        }
+                    }];
+                });
+            }
+            RGNLog(@"photo: catch-up (%@): %ld waiting notification(s) of 1:1 chats without a picture, %ld matched a picture message",
+                   why, (long)wanted.count, (long)matched);
+        } @catch (NSException *e) { RGNLog(@"photo: catch-up failed (%@)", e.name); }
     }];
 }
 
@@ -768,10 +982,18 @@ static void RGNScan(NSString *reason) {
                 if (silenced) RGNLog(@"inapp: %@: nothing posted, because %@ (Instagram itself would not notify)", tag, silenced);
                 NSDate *detected = [NSDate date];
                 RGNBadgeNoteInAppEvent();                    // Instagram has this message: its count is the truth
-                if (mode == RGNInAppPost && !onScreen && !silenced) RGNPostInApp(chatTitle, isGroup, threadId, viewer, tag, line, groupSender);
                 if (!onScreen && !silenced) {
-                    @try { RGNPhotoForEvent(message, chatTitle, isGroup, hideContent, tag); }
-                    @catch (NSException *e) { RGNLog(@"photo: %@: reading the picture failed (%@)", tag, e.name); }
+                    if (mode == RGNInAppPost) {
+                        // One notification, with its picture already on it (v18).
+                        @try { RGNPostInAppWithPicture(message, chatTitle, isGroup, threadId, viewer, tag, line, groupSender, hideContent); }
+                        @catch (NSException *e) {
+                            RGNLog(@"photo: %@: reading the picture failed (%@), posting without it", tag, e.name);
+                            RGNPostInApp(chatTitle, isGroup, threadId, viewer, tag, line, groupSender, nil, nil);
+                        }
+                    } else {
+                        @try { RGNPhotoForEvent(message, chatTitle, isGroup, hideContent, tag); }
+                        @catch (NSException *e) { RGNLog(@"photo: %@: reading the picture failed (%@)", tag, e.name); }
+                    }
                 }
                 RGNCompareWithRelay(chatTitle, isGroup, detected, tag);
                 if (events >= 20) break;                     // a flood means something is off
@@ -780,6 +1002,13 @@ static void RGNScan(NSString *reason) {
         if (!baselineDone && threads > 0) {
             baselineDone = YES;
             RGNLog(@"inapp: watching %ld chat(s) in %ld account(s); mode %@", (long)threads, (long)caches.count, mode == RGNInAppPost ? @"POST" : @"LOG ONLY");
+            // Pictures for what was relayed while Regram was not running: now, and once more
+            // when the inbox has had time to refresh.
+            for (NSNumber *delay in @[@3, @25])
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    @try { RGNPhotoCatchUp(delay.intValue == 3 ? @"after the start" : @"after the inbox refreshed"); }
+                    @catch (NSException *e) { RGNLog(@"photo: catch-up failed (%@)", e.name); }
+                });
         }
         if (events >= 20) { problems = 3; RGNLog(@"inapp: 20 events in one look: switched off until Regram restarts"); }
         @synchronized ([RGNIntentHandler class]) { gRGNDetected += events; }

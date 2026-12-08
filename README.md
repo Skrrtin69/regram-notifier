@@ -70,8 +70,10 @@ belong to the wrong app. This add-on makes them Regram's, for free.
   users and "send silently". Group messages show sender / group name / text.
 - **Regram's own alerts** ("saw your message", "is typing…") are forwarded so they actually
   appear, and a tap opens that person's chat.
-- **Pictures on notifications** while Regram runs in the background, added a moment after the
-  notification arrives:
+- **Pictures on notifications** while Regram runs in the background. With `inAppMessages`:
+  `"post"` the notification arrives once, with the picture already on it; with `"log"` the
+  picture is added a moment after the relayed notification. When Regram starts, recent photo
+  notifications that arrived while it was closed get their picture too.
   - a DM photo, a video's cover, or the cover of a shared post, reel or story;
   - for everything else that names a person (text DMs, likes, follows, comments ...): that
     person's profile picture, if they are in one of your chats (nothing extra is asked of Instagram).

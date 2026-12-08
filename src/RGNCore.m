@@ -688,6 +688,10 @@ void RGNPost(NSString *title, NSString *subtitle, NSString *body, BOOL countBadg
     // mode): the relay's copy then REPLACES that notification instead of adding a second one.
     __block NSDictionary *mergeInfo = nil;
     __block NSString *mergeThread = nil;
+    // v18: Regram's own notification for this chat is already complete (it was posted with its
+    // picture and the real text). While Regram runs, this relay is then the same event and is
+    // not shown at all: nothing gets replaced, so nothing visibly changes after it appeared.
+    __block BOOL covered = NO;
 
     // Asked in parallel, never waited for: it only serves to notice that iOS accepted a
     // request without error although notifications are not allowed (nothing would show).
@@ -744,17 +748,26 @@ void RGNPost(NSString *title, NSString *subtitle, NSString *body, BOOL countBadg
     __block NSString *currentHow = nil;
     __block NSDictionary *baseline = nil;
     void (^proceed)(BOOL) = ^(BOOL deadline) {
-        NSInteger cur = -1; NSString *how = nil; NSDictionary *b = nil; BOOL isLoop = NO;
+        NSInteger cur = -1; NSString *how = nil; NSDictionary *b = nil; BOOL isLoop = NO, isCovered = NO;
         @synchronized (state) {
             if (posted) return;
             // All three answers are wanted: the baseline also says which chats are already counted.
             BOOL enough = haveDelivered && haveCurrent && havePending;
             if (!deadline && !enough) return;
-            cur = current; how = currentHow; b = baseline; isLoop = loop;
+            cur = current; how = currentHow; b = baseline; isLoop = loop; isCovered = covered;
         }
         if (isLoop) {
             @synchronized (state) { if (posted) return; posted = YES; }
             [state finish:kRGNLoopMessage detail:nil];
+            return;
+        }
+        // Only while Regram runs: it then notices every further message of the chat itself. If it
+        // is gone, this relay is posted as a notification of its own (never merged into the
+        // complete one), so that no message can go unannounced.
+        if (isCovered && RGNAppIsAlive()) {
+            @synchronized (state) { if (posted) return; posted = YES; }
+            RGNTellAppAboutRelay(countKey);
+            [state finish:nil detail:@"left to the notification Regram already shows for this message (complete, with its picture)"];
             return;
         }
         NSString *from = @"the pending request";
@@ -785,6 +798,7 @@ void RGNPost(NSString *title, NSString *subtitle, NSString *body, BOOL countBadg
         NSString *thisThread = content.threadIdentifier;
         UNNotification *exactGroup = nil, *anyGroup = nil;
         NSInteger groupPlaceholders = 0;
+        BOOL completeHere = NO;
         for (UNNotification *n in delivered) {
             if (!RGNIsOurs(n)) continue;
             // A placeholder Regram posted itself within the last 90 seconds and not yet replaced:
@@ -794,7 +808,9 @@ void RGNPost(NSString *title, NSString *subtitle, NSString *body, BOOL countBadg
                 BOOL placeholderIsGroup = info[RGN_GROUP_KEY] != nil;
                 if (!groupLabel && !placeholderIsGroup && [n.request.content.threadIdentifier isEqualToString:thisThread] &&
                     ![thisThread isEqualToString:kRGNThread]) {
-                    @synchronized (state) { if (!mergeInfo) { mergeInfo = info; ident = n.request.identifier; } }      // same 1:1 chat
+                    // A complete one (v18) is never replaced; a text-only placeholder is, as before.
+                    if (info[@"regramnotifier.complete"]) completeHere = YES;
+                    else @synchronized (state) { if (!mergeInfo) { mergeInfo = info; ident = n.request.identifier; } }  // same 1:1 chat
                 } else if (groupLabel && placeholderIsGroup) {
                     groupPlaceholders++;
                     anyGroup = n;
@@ -812,11 +828,12 @@ void RGNPost(NSString *title, NSString *subtitle, NSString *body, BOOL countBadg
         // only "Group chat", the one group placeholder there is. Two candidates = no merge.
         UNNotification *group = exactGroup ?: (groupPlaceholders == 1 ? anyGroup : nil);
         if (group) {
-            @synchronized (state) {
+            if (group.request.content.userInfo[@"regramnotifier.complete"]) completeHere = YES;
+            else @synchronized (state) {
                 if (!mergeInfo) { mergeInfo = group.request.content.userInfo; ident = group.request.identifier; mergeThread = group.request.content.threadIdentifier; }
             }
         }
-        @synchronized (state) { loop = same; haveDelivered = YES; }
+        @synchronized (state) { covered = completeHere && !mergeInfo; loop = same; haveDelivered = YES; }
         proceed(NO);
     }];
 }
@@ -851,8 +868,10 @@ void RGNPost(NSString *title, NSString *subtitle, NSString *body, BOOL countBadg
                                 : RegramPostNotificationIntentResponseCodeSuccess
             userActivity:nil];
         @try {
-            response.result = problem ? [@"Not posted: " stringByAppendingString:problem]
-                                      : [@"Posted, " stringByAppendingString:detail ?: @""];
+            // The version is in the result so that it can be seen which extension build answered
+            // (an update's new extension is used without restarting the phone?).
+            response.result = problem ? [@"Not posted (" RGN_VERSION "): " stringByAppendingString:problem]
+                                      : [@"Posted (" RGN_VERSION "), " stringByAppendingString:detail ?: @""];
         } @catch (NSException *e) {
             RGNLog(@"could not set response.result (%@)", e.reason);
         }

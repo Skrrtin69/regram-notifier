@@ -372,6 +372,14 @@ void RGNRouteTappedNotification(UNNotification *notification) {
                             finalRoute = [dm stringByReplacingOccurrencesOfString:@"{title}" withString:RGNEncode(username)];
                             RGNLog(@"routing: the chat is opened by its username (%@; the title is %@)", how,
                                    [username caseInsensitiveCompare:plainTitle] == NSOrderedSame ? @"that username" : @"the display name");
+                        } else if ([[content.body stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                                    caseInsensitiveCompare:@"Wants to send you a message."] == NSOrderedSame) {
+                            // A message request (real sample: Title = the sender's name, Body = exactly this
+                            // text, written by Instagram). The chat is not among the loaded ones and the title
+                            // may be a display name, so a chat link could open the wrong person: open the inbox,
+                            // where the request is waiting.
+                            NSString *inbox = RGNRouteOfRule(config, @"message_request");
+                            if (inbox.length) { finalRoute = inbox; finalTemplate = inbox; finalRule = @"message_request"; }
                         } else if (![shape isEqualToString:@"username"]) {
                             RGNLog(@"routing: no single chat goes by this title, %@", route ? @"keeping the rule's page" : @"app just opens");
                         }

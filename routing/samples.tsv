@@ -61,3 +61,4 @@ missed_call	Missed audio call	From alice_01
 # --- Regram's own Activity Alerts (forwarded since v11): the title is the person, a tap opens that chat
 dm	alice_01	saw your message
 dm	alice_01	is typing…
+dm	alice	Wants to send you a message.

@@ -50,7 +50,8 @@ appear. This add-on forwards them so they do.
 servers, so Regram has to be running. Regram's *Run in Background* option (Silent Audio or
 Location) keeps it alive while it's in the app switcher, at the cost of battery.
 ⁴ The Shortcuts trigger passes text only. While Regram is alive it sees the photo message
-itself, downloads the picture and quietly adds it to the notification a moment later. With
+itself, downloads the picture and quietly adds it to the notification a moment later (shared
+posts and reels get their cover, other notifications the person's profile picture). With
 Regram swiped away the notification stays text-only.
 
 In short: with a free Apple ID you already *get* notifications from the official app, but they
@@ -69,8 +70,13 @@ belong to the wrong app. This add-on makes them Regram's, for free.
   users and "send silently". Group messages show sender / group name / text.
 - **Regram's own alerts** ("saw your message", "is typing…") are forwarded so they actually
   appear, and a tap opens that person's chat.
-- **Photo previews** while Regram runs in the background: a DM photo (or a video's cover) is
-  added to its notification a moment after it arrives. Never for view-once or disappearing media.
+- **Pictures on notifications** while Regram runs in the background, added a moment after the
+  notification arrives:
+  - a DM photo, a video's cover, or the cover of a shared post, reel or story;
+  - for everything else that names a person (text DMs, likes, follows, comments ...): that
+    person's profile picture, if they are in one of your chats (nothing extra is asked of Instagram).
+
+  Never for view-once or disappearing media.
 - **Story Groups** (optional, separate dylib): pick a saved group of people to hide a story from
   before posting.
 
@@ -208,7 +214,8 @@ Everything is in **Files > On My iPhone > Instagram** (Regram's container):
 | `regramAlertTap` | `"chat"` | Tap on such an alert: `"chat"`, `"regram"` (Regram's own handling) or `"both"`. |
 | `inAppMessages` | `"log"` | While Regram runs: `"post"` notifications for new messages itself, `"log"` only log them, `"off"`. |
 | `inAppBetweenOwnAccounts` | `true` | Also notify for messages between two of your own accounts. |
-| `photoPreviews` | `true` | While Regram runs, add the photo of a DM (or a video's cover) to its notification. |
+| `photoPreviews` | `true` | While Regram runs, add the photo of a DM (or the cover of a video, shared post, reel or story) to its notification. |
+| `avatarPreviews` | `true` | While Regram runs, add the person's profile picture to other notifications that name someone from your chats. |
 | `groupThreadRoute` | `instagram://direct-thread?thread_id={threadId}` | Where a tap on a group notification goes. |
 | `badgeEvidenceLog` | `false` | Diagnostic: log, per chat (as a 5-character code, never a name), why Instagram's count and the add-on's list differ, and write `badge_check.txt` (names, for you only). |
 | `badgePreferLeavingOut` | `""` | Diagnostic tie-break; leave empty unless you know why you need it. |

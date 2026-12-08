@@ -3,7 +3,7 @@
 #import <Intents/Intents.h>
 #import <UserNotifications/UserNotifications.h>
 
-#define RGN_VERSION "1.16"
+#define RGN_VERSION "1.17"
 #ifndef RGN_FLAVOR
 #define RGN_FLAVOR "ipa"
 #endif

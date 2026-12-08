@@ -126,6 +126,27 @@ static NSString *RGNKeyForThread(id thread) {
     return ([title isKindOfClass:[NSString class]] && [title length]) ? RGNCountKey(title) : nil;
 }
 
+// The key a relay titled with the 1:1 partner's DISPLAY NAME would have, or nil (no such name,
+// a group, or the same as the username's key).
+static NSString *RGNAltKeyForThread(id thread) {
+    @try {
+        id meta = [thread respondsToSelector:@selector(metadata)] ? [thread metadata] : nil;
+        if (!meta || ([meta respondsToSelector:@selector(isGroup)] && [meta isGroup])) return nil;
+        id users = [meta respondsToSelector:@selector(users)] ? [meta users] : nil;
+        if (![users isKindOfClass:[NSArray class]] || [users count] != 1) return nil;
+        id user = [users firstObject];
+        SEL sel = NSSelectorFromString(@"fullName");
+        if (![user respondsToSelector:sel]) return nil;
+        Method m = class_getInstanceMethod(object_getClass(user), sel);
+        const char *types = m ? method_getTypeEncoding(m) : NULL;
+        if (!types || types[0] != '@' || method_getNumberOfArguments(m) != 2) return nil;
+        id full = ((id (*)(id, SEL))objc_msgSend)(user, sel);
+        if (![full isKindOfClass:[NSString class]] || ![full length]) return nil;
+        NSString *key = RGNCountKey(full);
+        return [key isEqualToString:RGNKeyForThread(thread)] ? nil : key;
+    } @catch (NSException *e) { return nil; }
+}
+
 // One way of deciding which unread chats Instagram counts. Tried from strictest to loosest;
 // the first whose total equals Instagram's own number is the one used.
 typedef NS_ENUM(NSInteger, RGNUnreadFilter) { RGNUnreadNoRequestsNoMuted = 0, RGNUnreadNoRequests, RGNUnreadAll, RGNUnreadFilterCount };
@@ -443,6 +464,10 @@ static NSArray<NSString *> *RGNKeysUnder(NSArray *threads, NSInteger rule, NSInt
         unread++;
         NSString *key = RGNKeyForThread(thread);
         if (key) { keyed++; if (![keys containsObject:key]) [keys addObject:key]; }
+        // v21: Instagram titles a message with the sender's display name when there is one, so
+        // a relay for this chat may carry that name: its key counts as this chat too.
+        NSString *alt = RGNAltKeyForThread(thread);
+        if (alt && ![keys containsObject:alt]) [keys addObject:alt];
     }
     if (unreadOut) *unreadOut = unread;
     if (keyedOut) *keyedOut = keyed;
@@ -598,11 +623,13 @@ NSArray<NSString *> *RGNUnreadChatKeys(NSInteger instagramCount, NSString **summ
                             (long)instagramCount, (long)[matches[0][3] integerValue], where(c), used,
                             names.count > 1 ? [NSString stringWithFormat:@"; %lu rules agree", (unsigned long)names.count] : @""];
             } else {
-                // Optional tie-break, OFF by default: routes.json "badgePreferLeavingOut" may name one
-                // of the run-time flags (e.g. "isCreatorThread"); when several ways of leaving out one
-                // kind of chat match Instagram's number but disagree, the one for that flag is used,
-                // if its matches agree and it leaves out no group. A test on a real phone showed that
-                // guessing this way can be wrong, so nothing is preferred unless you set it.
+                // v15 tie-break. On the phone (7 Dec 2026) two rules matched and disagreed: without the
+                // verified chat, or without the "creator" chat. The verified one is Meta AI, which
+                // Instagram's Primary tab DOES show as unread, so the creator chat is the one Instagram
+                // leaves out. Prefer the rule that leaves out chats with the flag named in routes.json
+                // "badgePreferLeavingOut" (OFF by default since v20: a test showed the guess can be wrong), but only if
+                // all its matches agree with each other and none of the chats it leaves out is a group
+                // (the user's unread group is shown as unread, so it is counted).
                 NSString *prefer = RGNSettingString(@"badgePreferLeavingOut", @"");
                 NSString *preferName = prefer.length ? [NSString stringWithFormat:@"flag %@", prefer] : nil;
                 NSMutableArray *preferred = [NSMutableArray array];
@@ -1006,7 +1033,7 @@ static void RGNEvidenceRun(NSInteger instagramCount, BOOL settled) {
 }
 
 void RGNUnreadEvidence(NSInteger instagramCount) {
-    // Diagnostic only, OFF by default: routes.json "badgeEvidenceLog": true turns it on.
+    // Diagnostic only, OFF by default since v20: routes.json "badgeEvidenceLog": true turns it on.
     if (!RGNSettingBool(@"badgeEvidenceLog", NO)) return;
     NSInteger gen;
     @synchronized ([RGNIntentHandler class]) { gen = ++gRGNEvGeneration; gRGNEvLastCount = instagramCount; gRGNEvLastWriteAt = CFAbsoluteTimeGetCurrent(); }

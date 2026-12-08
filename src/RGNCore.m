@@ -806,11 +806,19 @@ void RGNPost(NSString *title, NSString *subtitle, NSString *body, BOOL countBadg
             NSDictionary *info = n.request.content.userInfo;
             if (info[RGN_INAPP_KEY] && !info[@"regramnotifier.merged"] && fabs([n.date timeIntervalSinceNow]) < 90) {
                 BOOL placeholderIsGroup = info[RGN_GROUP_KEY] != nil;
-                if (!groupLabel && !placeholderIsGroup && [n.request.content.threadIdentifier isEqualToString:thisThread] &&
-                    ![thisThread isEqualToString:kRGNThread]) {
+                // The same 1:1 chat: the same stack, or (v21) this relay is titled with one of the
+                // names Regram noted for that chat. Instagram titles a message with the sender's
+                // display name when there is one, Regram's stack goes by the username.
+                BOOL sameStack = [n.request.content.threadIdentifier isEqualToString:thisThread] && ![thisThread isEqualToString:kRGNThread];
+                NSArray *names = [info[@"regramnotifier.names"] isKindOfClass:[NSArray class]] ? info[@"regramnotifier.names"] : nil;
+                NSString *relayTitle = [chatTitle stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
+                BOOL sameName = !subtitle.length && relayTitle.length && [names containsObject:relayTitle];
+                if (!groupLabel && !placeholderIsGroup && (sameStack || sameName)) {
                     // A complete one (v18) is never replaced; a text-only placeholder is, as before.
                     if (info[@"regramnotifier.complete"]) completeHere = YES;
-                    else @synchronized (state) { if (!mergeInfo) { mergeInfo = info; ident = n.request.identifier; } }  // same 1:1 chat
+                    else @synchronized (state) {
+                        if (!mergeInfo) { mergeInfo = info; ident = n.request.identifier; mergeThread = n.request.content.threadIdentifier; }  // same 1:1 chat
+                    }
                 } else if (groupLabel && placeholderIsGroup) {
                     groupPlaceholders++;
                     anyGroup = n;

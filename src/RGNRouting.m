@@ -223,6 +223,17 @@ BOOL RGNSwitchFileExists(NSString *name) {
 
 #pragma mark - Delivery
 
+extern NSString *RGNResolveChatUsername(NSString *title, NSDate *shown);      // RGNInApp.m
+
+// The route template of a named rule, or nil.
+static NSString *RGNRouteOfRule(NSDictionary *config, NSString *name) {
+    for (NSDictionary *rule in config[@"rules"]) {
+        if (![rule isKindOfClass:[NSDictionary class]] || ![rule[@"name"] isEqual:name]) continue;
+        return [rule[@"route"] isKindOfClass:[NSString class]] ? rule[@"route"] : nil;
+    }
+    return nil;
+}
+
 // Hands the route to Instagram's own app delegate, on the main thread.
 static void RGNDeliver(NSString *route, NSString *ruleName, NSString *templateRoute) {
     @try {
@@ -330,7 +341,14 @@ void RGNRouteTappedNotification(UNNotification *notification) {
         // also when there is no page to open.
         BOOL namesAccount = content.userInfo[@"regramnotifier.account"] != nil ||
                             [content.title hasPrefix:@"["] || [content.body hasPrefix:@"["];
-        if (!route && !namesAccount) return;
+        // v21: Instagram titles a message with the sender's display name when there is one, so a
+        // title is not always a username. A titled notification that is not a group message is
+        // looked up among the chats (by username or display name) once the app is ready.
+        NSString *plainTitle = RGNStripAccountPrefix(content.title);
+        NSString *shape = RGNTitleShape(plainTitle);
+        BOOL mayBeChat = !isGroup && !content.subtitle.length && ![rule isEqualToString:@"group_thread_by_id"] &&
+                         ([shape isEqualToString:@"username"] || [shape isEqualToString:@"other"]);
+        if (!route && !namesAccount && !mayBeChat) return;
 
         double coldDelay = RGNNumber(config, @"coldStartDelay", 2.5, 0.5, 15);
         double warmDelay = RGNNumber(config, @"warmDelay", 0.7, 0.1, 5);
@@ -340,7 +358,25 @@ void RGNRouteTappedNotification(UNNotification *notification) {
             if (RGNAppLooksReady(coldDelay, warmDelay)) {
                 strongAttempt = nil;
                 RGNSwitchAccountForTap(content, ^(BOOL switched) {
-                    if (route) RGNDeliver(route, rule, templateRoute);
+                    NSString *finalRoute = route, *finalRule = rule, *finalTemplate = templateRoute;
+                    if (mayBeChat) {
+                        // Regram's own notification knows the sender's username; a relayed one is
+                        // looked up in the inbox by its title.
+                        NSString *username = nil, *how = nil;
+                        id own = content.userInfo[kRGNSenderKey];
+                        if (content.userInfo[RGN_INAPP_KEY] && [own isKindOfClass:[NSString class]]) { username = own; how = @"Regram's own notification names the sender"; }
+                        else { username = RGNResolveChatUsername(plainTitle, notification.date); how = @"found among the chats by its title"; }
+                        NSString *dm = username.length ? RGNRouteOfRule(config, @"dm") : nil;
+                        if (dm.length) {
+                            finalTemplate = dm; finalRule = @"dm";
+                            finalRoute = [dm stringByReplacingOccurrencesOfString:@"{title}" withString:RGNEncode(username)];
+                            RGNLog(@"routing: the chat is opened by its username (%@; the title is %@)", how,
+                                   [username caseInsensitiveCompare:plainTitle] == NSOrderedSame ? @"that username" : @"the display name");
+                        } else if (![shape isEqualToString:@"username"]) {
+                            RGNLog(@"routing: no single chat goes by this title, %@", route ? @"keeping the rule's page" : @"app just opens");
+                        }
+                    }
+                    if (finalRoute) RGNDeliver(finalRoute, finalRule, finalTemplate);
                 });
                 return;
             }

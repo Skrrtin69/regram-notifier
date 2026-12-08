@@ -251,21 +251,132 @@ static NSString *RGNUsernameForPk(id meta, NSString *pk) {
     return nil;
 }
 
+#pragma mark - Names (v21)
+
+// Instagram titles a message notification with the sender's DISPLAY NAME when one is set
+// ("alice"), otherwise with the username ("alice_01") (seen on a real relay, 2026-12-07). So a
+// relayed title is not always a username, and everything that pairs a relayed notification
+// with a chat goes by either name: the chat's partner has a username and maybe a display name.
+
+static NSString *RGNTrimmed(id value) {
+    if (![value isKindOfClass:[NSString class]]) return nil;
+    NSString *t = [(NSString *)value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return t.length ? t : nil;
+}
+
+static NSString *RGNFullNameOfUser(id user) {
+    SEL sel = NSSelectorFromString(@"fullName");
+    if (!user || ![user respondsToSelector:sel]) return nil;
+    Method m = class_getInstanceMethod(object_getClass(user), sel);
+    const char *types = m ? method_getTypeEncoding(m) : NULL;
+    if (!types || types[0] != '@' || method_getNumberOfArguments(m) != 2) return nil;
+    return RGNTrimmed(((id (*)(id, SEL))objc_msgSend)(user, sel));
+}
+
+static NSString *RGNUsernameOfUser(id user) {
+    return RGNTrimmed([user respondsToSelector:@selector(username)] ? [user username] : nil);
+}
+
+// The one other person of a 1:1 chat, or nil.
+static id RGNPartnerOfThread(id thread) {
+    id meta = [thread respondsToSelector:@selector(metadata)] ? [thread metadata] : nil;
+    if ([meta respondsToSelector:@selector(isGroup)] && [meta isGroup]) return nil;
+    id users = [meta respondsToSelector:@selector(users)] ? [meta users] : nil;
+    return ([users isKindOfClass:[NSArray class]] && [users count] == 1) ? [users firstObject] : nil;
+}
+
+// What Instagram's own notification is titled with for this person.
+static NSString *RGNStockTitleOfUser(id user) {
+    return RGNFullNameOfUser(user) ?: RGNUsernameOfUser(user);
+}
+
+// Lowercase username and display name (the ones that exist).
+static NSArray<NSString *> *RGNNamesOfUser(id user) {
+    NSMutableArray *names = [NSMutableArray array];
+    NSString *u = RGNUsernameOfUser(user).lowercaseString, *f = RGNFullNameOfUser(user).lowercaseString;
+    if (u.length) [names addObject:u];
+    if (f.length && ![f isEqualToString:u]) [names addObject:f];
+    return names;
+}
+
+// The group member with this id, or nil (same lookup as RGNUsernameForPk).
+static id RGNUserForPk(id meta, NSString *pk) {
+    id users = [meta respondsToSelector:@selector(users)] ? [meta users] : nil;
+    if (![users isKindOfClass:[NSArray class]] || !pk.length) return nil;
+    NSInteger looked = 0;
+    for (id user in users) {
+        if (++looked > 300) break;
+        for (NSString *name in @[@"pk", @"instagramUserID", @"userPk", @"userID"]) {
+            SEL sel = NSSelectorFromString(name);
+            if (![user respondsToSelector:sel]) continue;
+            NSMethodSignature *sig = [user methodSignatureForSelector:sel];
+            if (!sig || sig.numberOfArguments != 2 || sig.methodReturnType[0] != '@') continue;
+            id value = ((id (*)(id, SEL))objc_msgSend)(user, sel);
+            NSString *theirs = [value isKindOfClass:[NSString class]] ? value : ([value isKindOfClass:[NSNumber class]] ? [value stringValue] : nil);
+            if ([theirs isEqualToString:pk]) return user;
+        }
+    }
+    return nil;
+}
+
+// notification stack of a 1:1 chat -> the names its notifications may be titled with;
+// username (lowercase) -> the title Instagram shows for that person.
+static NSMutableDictionary<NSString *, NSArray<NSString *> *> *gRGNChatNames;
+static NSMutableDictionary<NSString *, NSString *> *gRGNShownTitles;
+
+static void RGNRememberPerson(id user, NSString *thread) {
+    NSString *username = RGNUsernameOfUser(user);
+    if (!username.length) return;
+    NSArray *names = RGNNamesOfUser(user);
+    NSString *shown = RGNStockTitleOfUser(user);
+    @synchronized ([RGNIntentHandler class]) {
+        if (!gRGNChatNames) { gRGNChatNames = [NSMutableDictionary dictionary]; gRGNShownTitles = [NSMutableDictionary dictionary]; }
+        if (gRGNChatNames.count > 2000) [gRGNChatNames removeAllObjects];
+        if (gRGNShownTitles.count > 2000) [gRGNShownTitles removeAllObjects];
+        if (thread) gRGNChatNames[thread] = names;
+        if (shown.length) gRGNShownTitles[username.lowercaseString] = shown;
+    }
+}
+
+static NSArray<NSString *> *RGNNamesForStack(NSString *thread) {
+    if (!thread) return nil;
+    @synchronized ([RGNIntentHandler class]) { return gRGNChatNames[thread]; }
+}
+
+static NSString *RGNShownTitleFor(NSString *username) {
+    if (!username.length) return nil;
+    @synchronized ([RGNIntentHandler class]) { return gRGNShownTitles[username.lowercaseString]; }
+}
+
+// Is this notification about the 1:1 chat with that stack? Same stack, or (a relayed one that is
+// titled with the display name sits in another stack) titled with one of the chat's names.
+static BOOL RGNIsForChat(UNNotification *n, NSString *thread) {
+    UNNotificationContent *c = n.request.content;
+    if ([c.threadIdentifier isEqualToString:thread]) return YES;
+    if (c.userInfo[RGN_GROUP_KEY] || c.subtitle.length) return NO;
+    NSString *title = RGNTrimmed(c.title).lowercaseString;
+    return title.length && [RGNNamesForStack(thread) containsObject:title];
+}
+
 // After a while, look whether the relay showed the same event, and log the difference.
 static void RGNCompareWithRelay(NSString *chatTitle, BOOL isGroup, NSDate *detected, NSString *tag) {
     if (!chatTitle || isGroup) { RGNLog(@"inapp: %@: no relay comparison (%@)", tag, isGroup ? @"group chat" : @"sender not identified"); return; }
     NSString *thread = RGNThreadForTitle(chatTitle);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         [RGNNotificationCenter() getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
-            NSNumber *best = nil;
+            NSNumber *best = nil; NSString *titledWith = @"?";
             for (UNNotification *n in delivered) {
                 if (!RGNIsOurs(n) || n.request.content.userInfo[kRGNInAppKey]) continue;
-                if (![n.request.content.threadIdentifier isEqualToString:thread]) continue;
+                if (!RGNIsForChat(n, thread)) continue;
                 double delta = [n.date timeIntervalSinceDate:detected];
                 if (fabs(delta) > 90) continue;
-                if (!best || fabs(delta) < fabs(best.doubleValue)) best = @(delta);
+                if (!best || fabs(delta) < fabs(best.doubleValue)) {
+                    best = @(delta);
+                    NSString *t = RGNTrimmed(n.request.content.title).lowercaseString;
+                    titledWith = [t isEqualToString:chatTitle.lowercaseString] ? @"the username" : @"the display name";
+                }
             }
-            if (best) RGNLog(@"inapp: %@: the relay's notification came %.1f s %@ this detection", tag, fabs(best.doubleValue), best.doubleValue >= 0 ? @"AFTER" : @"BEFORE");
+            if (best) RGNLog(@"inapp: %@: the relay's notification came %.1f s %@ this detection (titled with %@)", tag, fabs(best.doubleValue), best.doubleValue >= 0 ? @"AFTER" : @"BEFORE", titledWith);
             else RGNLog(@"inapp: %@: no relay notification for this chat within 25 s (not relayed, already cleared, or Regram was on screen)", tag);
         }];
     });
@@ -293,7 +404,7 @@ static void RGNPostInApp(NSString *chatTitle, BOOL isGroup, NSString *threadId, 
         for (UNNotification *n in delivered) {
             if (!RGNIsOurs(n) || n.request.content.userInfo[kRGNInAppKey]) continue;
             NSTimeInterval age = -[n.date timeIntervalSinceNow];
-            if ([n.request.content.threadIdentifier isEqualToString:thread] && age < 90) {
+            if ((isGroup ? [n.request.content.threadIdentifier isEqualToString:thread] : RGNIsForChat(n, thread)) && age < 90) {
                 RGNLog(@"inapp: %@: not posted, the relay already showed this chat %.0f s ago", tag, age);
                 if (isPhoto) RGNPhotoRegister(thread, pictureFile, tag, nil);      // goes onto the relay's copy
                 return;
@@ -310,8 +421,9 @@ static void RGNPostInApp(NSString *chatTitle, BOOL isGroup, NSString *threadId, 
         }
         UNMutableNotificationContent *content = [UNMutableNotificationContent new];
         // Laid out as Instagram's own notification: sender / (group) / text.
-        if (isGroup && groupSender.length) { content.title = groupSender; content.subtitle = chatTitle; }
-        else content.title = chatTitle;
+        // Titled as Instagram titles it: the display name when the person has one (v21).
+        if (isGroup && groupSender.length) { content.title = RGNShownTitleFor(groupSender) ?: groupSender; content.subtitle = chatTitle; }
+        else content.title = isGroup ? chatTitle : (RGNShownTitleFor(chatTitle) ?: chatTitle);
         content.body = line.length ? line : @"New message";
         content.sound = [UNNotificationSound defaultSound];
         content.threadIdentifier = thread;
@@ -321,6 +433,9 @@ static void RGNPostInApp(NSString *chatTitle, BOOL isGroup, NSString *threadId, 
         NSString *sender = RGNSenderFromTitle(chatTitle);
         if (sender && !isGroup) info[kRGNSenderKey] = sender;
         if (isGroup) info[RGN_GROUP_KEY] = chatTitle;
+        // The names a relayed copy of this message may be titled with (RGNCore.m pairs by them).
+        NSArray *names = isGroup ? nil : RGNNamesForStack(thread);
+        if (names.count) info[@"regramnotifier.names"] = names;
         BOOL withPicture = NO;
         if (pictureFile) {
             // The attachment moves the file into the notification store, so hand it a copy.
@@ -468,7 +583,7 @@ static void RGNPhotoTryAttach(NSString *thread, NSString *tag, NSInteger attempt
         @synchronized ([RGNIntentHandler class]) { attachedTo = entry[@"id"]; }
         for (UNNotification *n in delivered) {
             if (!RGNIsOurs(n) || n.request.content.attachments.count) continue;
-            if (![n.request.content.threadIdentifier isEqualToString:thread]) continue;
+            if (!RGNIsForChat(n, thread)) continue;
             if (attachedTo) {
                 // Once placed, the picture belongs to that notification only (the relay replaces
                 // it under the same identifier); a later message of the chat never gets it.
@@ -662,7 +777,7 @@ static void RGNPhotoCatchUp(NSString *why) {
             // A 1:1 message names its sender in the userInfo; a group message has the sender as
             // its title and the group's label as subtitle.
             BOOL group = c.userInfo[RGN_GROUP_KEY] != nil;
-            if (group ? RGNSenderFromTitle(c.title) == nil : ![c.userInfo[kRGNSenderKey] isKindOfClass:[NSString class]]) continue;
+            if (group ? RGNSenderFromTitle(c.title) == nil : RGNTrimmed(c.title) == nil) continue;
             if (!group && c.subtitle.length) continue;
             if (wanted.count < 40) [wanted addObject:n];
         }
@@ -681,9 +796,12 @@ static void RGNPhotoCatchUp(NSString *why) {
                     NSString *title = RGNChatTitleForThread(thread, &isGroup);
                     if (isGroup) { if (groups.count < 1000) [groups addObject:thread]; continue; }
                     if (!title.length) continue;
-                    NSMutableArray *list = chats[title.lowercaseString];
-                    if (!list) chats[title.lowercaseString] = list = [NSMutableArray array];
-                    [list addObject:thread];
+                    // under the username and under the display name: a relay is titled with either
+                    for (NSString *name in RGNNamesOfUser(RGNPartnerOfThread(thread))) {
+                        NSMutableArray *list = chats[name];
+                        if (!list) chats[name] = list = [NSMutableArray array];
+                        [list addObject:thread];
+                    }
                 }
             }
             NSInteger matched = 0;
@@ -708,14 +826,13 @@ static void RGNPhotoCatchUp(NSString *why) {
                         id mm = [m respondsToSelector:@selector(metadata)] ? [m metadata] : nil;
                         NSString *pk = [mm respondsToSelector:@selector(senderPk)] ? RGNString([mm senderPk]) : nil;
                         id tm = [thread respondsToSelector:@selector(metadata)] ? [thread metadata] : nil;
-                        NSString *from = RGNUsernameForPk(tm, pk);
-                        if (!from.length || !sender.length || [from caseInsensitiveCompare:sender] != NSOrderedSame) continue;
+                        if (!sender.length || ![RGNNamesOfUser(RGNUserForPk(tm, pk)) containsObject:sender.lowercaseString]) continue;
                         fits++; message = m; sentAt = t; threadOf = thread;
                     }
                     if (fits != 1) continue;
                 } else {
-                    NSString *person = [nInfo[kRGNSenderKey] lowercaseString];
-                    for (id thread in chats[person]) {
+                    NSString *person = RGNTrimmed(n.request.content.title).lowercaseString;
+                    for (id thread in (person ? chats[person] : nil)) {
                         double t = 0; id m = RGNMessageAt(thread, shown, &t);
                         if (m && t > sentAt) { message = m; sentAt = t; threadOf = thread; }
                     }
@@ -761,6 +878,38 @@ static void RGNPhotoCatchUp(NSString *why) {
                    why, (long)wanted.count, (long)matched);
         } @catch (NSException *e) { RGNLog(@"photo: catch-up failed (%@)", e.name); }
     }];
+}
+
+#pragma mark - Which chat a relayed title means (v21)
+
+// RGNRouting.m: the username of the 1:1 chat a relayed notification titled `title` belongs to.
+// The title may be the username or the display name. If several chats fit, the one whose
+// newest incoming message existed when the notification appeared (at most 10 minutes before)
+// wins; one single fitting chat is taken as it is. nil = not known (the caller then keeps its
+// old behaviour). Main queue or any other; reads Instagram's inbox, changes nothing.
+NSString *RGNResolveChatUsername(NSString *title, NSDate *shown) {
+    NSString *wanted = RGNTrimmed(title).lowercaseString;
+    if (!wanted.length) return nil;
+    @try {
+        NSTimeInterval when = shown ? shown.timeIntervalSince1970 : [NSDate date].timeIntervalSince1970;
+        NSString *best = nil, *only = nil; double bestTime = 0; NSInteger fits = 0;
+        for (id cache in RGNKnownInboxCaches()) {
+            id set = [cache respondsToSelector:@selector(publishedThreadSet)] ? [cache publishedThreadSet] : nil;
+            if (![set conformsToProtocol:@protocol(NSFastEnumeration)]) continue;
+            NSInteger looked = 0;
+            for (id thread in set) {
+                if (++looked > 3000) break;
+                id user = RGNPartnerOfThread(thread);
+                NSString *username = RGNUsernameOfUser(user);
+                if (!username.length || ![RGNNamesOfUser(user) containsObject:wanted]) continue;
+                fits++; only = username;
+                double t = 0; id m = RGNMessageAt(thread, when, &t);
+                if (m && when - t <= 600 && t > bestTime) { best = username; bestTime = t; }
+            }
+        }
+        if (best) return best;
+        return fits == 1 ? only : nil;
+    } @catch (NSException *e) { return nil; }
 }
 
 // RGNApp.m: the extension just relayed something while Regram runs: try the waiting pictures now.
@@ -872,6 +1021,9 @@ static void RGNScan(NSString *reason) {
                 NSString *kind = nil;
                 NSString *line = RGNLineForMessage(message, hideContent, &kind);      // never logged
                 NSString *groupSender = isGroup ? RGNUsernameForPk(threadMeta, senderPk) : nil;
+                // v21: the names this chat's notifications go by, and what Instagram titles them with.
+                if (isGroup) RGNRememberPerson(RGNUserForPk(threadMeta, senderPk), nil);
+                else if (chatTitle) RGNRememberPerson(RGNPartnerOfThread(thread), RGNThreadForTitle(chatTitle));
                 NSInteger folder = [threadMeta respondsToSelector:@selector(folderType)] ? [threadMeta folderType] : -1;
                 BOOL hiddenInfo = [threadMeta respondsToSelector:@selector(hiddenChatInfo)] && [threadMeta hiddenChatInfo] != nil;
                 BOOL onScreen = RGNRegramIsOnScreen();

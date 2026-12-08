@@ -55,6 +55,28 @@ static NSString *RGNATail(NSString *pk) {
     return pk.length > 4 ? [@"..." stringByAppendingString:[pk substringFromIndex:pk.length - 4]] : (pk ?: @"?");
 }
 
+// The accounts logged in to this app, from whichever of Instagram's lists answers; *how says which.
+static NSArray *RGNALoggedInUsers(id auth, NSString **how) {
+    id handler = RGNAIvar(auth, "_multipleAccountHandler");
+    NSArray *sources = @[@[auth ?: [NSNull null], @"currentUsersSortedByAccessTime"], @[auth ?: [NSNull null], @"instagramAppSessionUsers"],
+                         @[handler ?: [NSNull null], @"currentUsersSortedByAccessTime"], @[handler ?: [NSNull null], @"currentUsersSortedByUsername"]];
+    NSMutableArray *seen = [NSMutableArray array];
+    for (NSArray *source in sources) {
+        id object = source[0];
+        if (object == [NSNull null]) continue;
+        id value = RGNACallObject(object, NSSelectorFromString(source[1]));
+        [seen addObject:[NSString stringWithFormat:@"%@ -> %@", source[1], value ? NSStringFromClass([value class]) : @"nothing"]];
+        NSArray *list = nil;
+        if ([value isKindOfClass:[NSArray class]]) list = value;
+        else if ([value isKindOfClass:[NSOrderedSet class]]) list = [(NSOrderedSet *)value array];
+        else if ([value isKindOfClass:[NSSet class]]) list = [(NSSet *)value allObjects];
+        else if ([value isKindOfClass:[NSDictionary class]]) list = [(NSDictionary *)value allValues];
+        if (list.count) { if (how) *how = [seen componentsJoinedByString:@"; "]; return list; }
+    }
+    if (how) *how = [seen componentsJoinedByString:@"; "];
+    return nil;
+}
+
 static id RGNAAuthenticator(void) {
     id coordinator = [UNUserNotificationCenter currentNotificationCenter].delegate;
     id manager = RGNAIvar(coordinator, "_sessionManager");
@@ -93,7 +115,8 @@ void RGNSwitchAccountForTap(UNNotificationContent *content, void (^done)(BOOL sw
 
         id auth = RGNAAuthenticator();
         id switcher = RGNAIvar(auth, "_accountSwitching");
-        id users = RGNACallObject(auth, NSSelectorFromString(@"currentUsersSortedByAccessTime"));
+        NSString *listHow = nil;
+        id users = RGNALoggedInUsers(auth, &listHow);
         if (!switcher || ![users isKindOfClass:[NSArray class]]) {
             RGNLog(@"accounts: Instagram's account switcher was not found (authenticator %@, switcher %@, account list %@): not switching",
                    auth ? @"ok" : @"missing", switcher ? @"ok" : @"missing", [users isKindOfClass:[NSArray class]] ? @"ok" : @"missing");
@@ -161,15 +184,16 @@ void RGNAccountsLogStatus(void) {
     @try {
         id auth = RGNAAuthenticator();
         id switcher = RGNAIvar(auth, "_accountSwitching");
-        id users = RGNACallObject(auth, NSSelectorFromString(@"currentUsersSortedByAccessTime"));
+        NSString *listHow = nil;
+        id users = RGNALoggedInUsers(auth, &listHow);
         NSInteger withId = 0, withName = 0;
         if ([users isKindOfClass:[NSArray class]]) for (id user in (NSArray *)users) {
             if (RGNAPkOfUser(user).length) withId++;
             if (RGNAString(RGNACallObject(user, NSSelectorFromString(@"username"))).length) withName++;
         }
-        RGNLog(@"accounts: switch on tap %@: authenticator %@, switcher %@, %@ account(s) logged in (%ld with an id, %ld with a name)",
+        RGNLog(@"accounts: switch on tap %@: authenticator %@, switcher %@, %@ account(s) logged in (%ld with an id, %ld with a name) [%@]",
                RGNSettingBool(@"switchAccountOnTap", YES) ? @"on" : @"off (routes.json)", auth ? @"ok" : @"MISSING", switcher ? @"ok" : @"MISSING",
                [users isKindOfClass:[NSArray class]] ? [NSString stringWithFormat:@"%lu", (unsigned long)[(NSArray *)users count]] : @"an unreadable list of",
-               (long)withId, (long)withName);
+               (long)withId, (long)withName, listHow ?: @"no list asked");
     } @catch (NSException *e) { RGNLog(@"accounts: status check failed (%@)", e.name); }
 }

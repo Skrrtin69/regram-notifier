@@ -249,6 +249,12 @@ Everything is in **Files > On My iPhone > Instagram** (Regram's container):
 - `tools/`: build, patch and static-check scripts. `routing/*.txt` lists every Instagram method
   and instance variable the code uses, so `check_hooks.py` / `check_ivars.py` can verify a new IPA.
 
+## Watusi (WhatsApp): experimental
+
+The same idea is being ported to a sideloaded Watusi. Tapping a notification opens the right
+chat in tests on one phone; the relay from real WhatsApp notifications has not been tested yet.
+See [watusi/README.md](watusi/README.md) if you want to try it and report back.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). This covers only the code in this repository.

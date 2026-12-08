@@ -33,6 +33,8 @@ STORYGROUPS_NAME = "StoryGroups.dylib"
 APPEX_NAME = "RegramNotifierIntents"
 APPEX_PRINCIPAL_CLASS = "RGNIntentExtension"
 REGRAM_LOAD_PATH = "@executable_path/Regram.dylib"
+ANCHOR_DYLIB = "Regram.dylib"     # the host tweak's own dylib: its presence says "this is the expected IPA"
+EXTRA_INFO = {}                   # further Info.plist keys a wrapper script may set
 
 MH_MAGIC_64 = 0xFEEDFACF
 CPU_TYPE_ARM64 = 0x0100000C
@@ -277,8 +279,8 @@ def patch(args):
     if "INIntentsSupported" in info:
         fail("the app's Info.plist now has INIntentsSupported (it handles SiriKit intents itself); "
              "check by hand how that interacts with the extension before patching")
-    if app + "Regram.dylib" not in nameset:
-        fail(f"{app}Regram.dylib not found: this does not look like a Regram sideload IPA")
+    if app + ANCHOR_DYLIB not in nameset:
+        fail(f"{app}{ANCHOR_DYLIB} not found: this does not look like the expected sideload IPA")
 
     # main executable header
     with zin.open(exe_name) as f:
@@ -308,6 +310,7 @@ def patch(args):
     if INTENT_CLASS not in acts:
         acts.append(INTENT_CLASS)
     info["NSUserActivityTypes"] = acts
+    info.update(EXTRA_INFO)
     new_info_raw = plistlib.dumps(info, fmt=info_fmt)
     appex_plist = plistlib.dumps(appex_info_plist(info), fmt=plistlib.FMT_BINARY)
 

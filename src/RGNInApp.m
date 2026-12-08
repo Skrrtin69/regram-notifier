@@ -376,51 +376,77 @@ static NSString *RGNPhotoFolder(void) {
 }
 
 // Looks for this stack's recent notification without a picture and replaces it with one.
+// The picture is kept for 90 s and every look puts it back where it is missing: the relay's
+// copy, when it arrives after Regram's own notification, replaces that notification in place
+// WITHOUT the picture (seen in v16's first test: attached at +0.2 s, replaced by the relay at
+// +3.2 s). attempt >= 0: the event's own chain of looks (2..40 s apart, then cleanup);
+// attempt < 0: a single extra look (a relay just arrived), no chain, no cleanup.
 static void RGNPhotoTryAttach(NSString *thread, NSString *tag, NSInteger attempt) {
     NSDictionary *entry = nil;
     @synchronized ([RGNIntentHandler class]) { entry = gRGNPhotos[thread]; }
     if (!entry) return;
-    if (-[entry[@"time"] timeIntervalSinceNow] > 90) {
-        @synchronized ([RGNIntentHandler class]) { [gRGNPhotos removeObjectForKey:thread]; }
+    static const double waits[] = {2, 4, 6, 10, 15, 25, 30};
+    static const NSInteger kLooks = sizeof(waits) / sizeof(waits[0]);
+    BOOL expired = -[entry[@"time"] timeIntervalSinceNow] > 90;
+    if (expired || attempt >= kLooks) {
+        if (attempt < 0) return;
+        BOOL attached = NO;
+        @synchronized ([RGNIntentHandler class]) {
+            if (gRGNPhotos[thread] == entry) [gRGNPhotos removeObjectForKey:thread];
+            attached = [entry[@"attached"] boolValue];
+        }
         [[NSFileManager defaultManager] removeItemAtPath:entry[@"file"] error:nil];
-        RGNLog(@"photo: %@: no notification for this chat within 90 s, picture dropped", tag);
+        if (!attached) RGNLog(@"photo: %@: no notification for this chat within 90 s, picture dropped", tag);
         return;
     }
+    void (^next)(void) = ^{
+        if (attempt < 0) return;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waits[attempt] * NSEC_PER_SEC)),
+                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ RGNPhotoTryAttach(thread, tag, attempt + 1); });
+    };
     UNUserNotificationCenter *center = RGNNotificationCenter();
     [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
         UNNotification *best = nil;
+        NSString *attachedTo = nil;
+        @synchronized ([RGNIntentHandler class]) { attachedTo = entry[@"id"]; }
         for (UNNotification *n in delivered) {
             if (!RGNIsOurs(n) || n.request.content.attachments.count) continue;
             if (![n.request.content.threadIdentifier isEqualToString:thread]) continue;
-            if (fabs([n.date timeIntervalSinceDate:entry[@"time"]]) > 90) continue;
+            if (attachedTo) {
+                // Once placed, the picture belongs to that notification only (the relay replaces
+                // it under the same identifier); a later message of the chat never gets it.
+                if ([n.request.identifier isEqualToString:attachedTo]) best = n;
+                continue;
+            }
+            // First placement: a notification shown around the time Regram saw the message.
+            NSTimeInterval delta = [n.date timeIntervalSinceDate:entry[@"time"]];
+            if (delta < -20 || delta > 30) continue;
             if (!best || [n.date compare:best.date] == NSOrderedDescending) best = n;
         }
-        if (!best) {
-            // Not there yet: the relay usually comes a few seconds after Regram sees the message.
-            static const double waits[] = {2, 4, 8, 15, 25, 40};
-            if (attempt < 6) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waits[attempt] * NSEC_PER_SEC)),
-                                            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ RGNPhotoTryAttach(thread, tag, attempt + 1); });
-            return;
-        }
+        next();                                              // keep looking: the relay may still replace it
+        if (!best) return;
+        BOOL again = NO;
         @synchronized ([RGNIntentHandler class]) {
-            if (gRGNPhotos[thread] != entry) return;        // someone else took it
-            [gRGNPhotos removeObjectForKey:thread];
+            if (gRGNPhotos[thread] != entry) return;        // a newer picture for this chat took over
+            again = [entry[@"attached"] boolValue];
+            ((NSMutableDictionary *)entry)[@"attached"] = @YES;
+            ((NSMutableDictionary *)entry)[@"id"] = best.request.identifier;
         }
         // The attachment moves the file into the notification store, so hand it a copy.
-        NSString *copy = [entry[@"file"] stringByAppendingString:@".att.jpg"];
-        [[NSFileManager defaultManager] copyItemAtPath:entry[@"file"] toPath:copy error:nil];
-        [[NSFileManager defaultManager] removeItemAtPath:entry[@"file"] error:nil];
+        NSString *copy = [entry[@"file"] stringByAppendingFormat:@".%@.jpg", [[NSUUID UUID].UUIDString substringToIndex:8]];
+        if (![[NSFileManager defaultManager] copyItemAtPath:entry[@"file"] toPath:copy error:nil]) return;
+        NSString *label = again ? [tag stringByAppendingString:@" (again: the notification had been replaced)"] : tag;
         NSError *attErr = nil;
         UNNotificationAttachment *att = [UNNotificationAttachment attachmentWithIdentifier:@"photo"
             URL:[NSURL fileURLWithPath:copy] options:@{UNNotificationAttachmentOptionsTypeHintKey: @"public.jpeg"} error:&attErr];
-        if (!att) { RGNLog(@"photo: %@: the picture could not be attached (%@ %ld)", tag, attErr.domain, (long)attErr.code); return; }
+        if (!att) { RGNLog(@"photo: %@: the picture could not be attached (%@ %ld)", label, attErr.domain, (long)attErr.code); return; }
         UNMutableNotificationContent *content = [best.request.content mutableCopy];
         content.attachments = @[att];
         content.sound = nil;                                 // it already alerted once
         if (@available(iOS 15.0, *)) content.interruptionLevel = UNNotificationInterruptionLevelPassive;
         [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:best.request.identifier content:content trigger:nil]
                  withCompletionHandler:^(NSError *error) {
-            RGNLog(@"photo: %@: picture put on the %@ notification%@", tag,
+            RGNLog(@"photo: %@: picture put on the %@ notification%@", label,
                    best.request.content.userInfo[kRGNInAppKey] ? @"in-app" : @"relayed",
                    error ? [NSString stringWithFormat:@" FAILED %@ %ld", error.domain, (long)error.code] : @"");
         }];
@@ -461,7 +487,7 @@ static void RGNPhotoForEvent(id message, NSString *chatTitle, BOOL isGroup, BOOL
         @synchronized ([RGNIntentHandler class]) {
             if (!gRGNPhotos) gRGNPhotos = [NSMutableDictionary dictionary];
             old = gRGNPhotos[thread];
-            gRGNPhotos[thread] = @{@"file": file, @"time": [NSDate date]};
+            gRGNPhotos[thread] = [@{@"file": file, @"time": [NSDate date]} mutableCopy];
         }
         if (old) [[NSFileManager defaultManager] removeItemAtPath:old[@"file"] error:nil];
         RGNLog(@"photo: %@: picture downloaded (%lu KB), looking for its notification", tag, (unsigned long)(jpeg.length / 1024));
@@ -473,10 +499,12 @@ static void RGNPhotoForEvent(id message, NSString *chatTitle, BOOL isGroup, BOOL
 void RGNPhotoRelayArrived(void) {
     NSArray<NSString *> *threads = nil;
     @synchronized ([RGNIntentHandler class]) { threads = gRGNPhotos.allKeys; }
+    // The extension says so just BEFORE it hands its copy to iOS: look shortly after, twice.
     for (NSString *thread in threads)
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            RGNPhotoTryAttach(thread, @"relay", 6);         // one look only; the event's own retries continue
-        });
+        for (NSNumber *delay in @[@0.8, @2.5])
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                RGNPhotoTryAttach(thread, @"after a relay", -1);   // single looks; the event's own chain continues
+            });
 }
 
 // Counters for the status line: do Instagram's inbox signals arrive at all while Regram is

@@ -30,4 +30,3 @@ IGDirectPublishedMessage           sendSilently
 IGDirectPublishedMessage           isHideInThread
 IGPhoto                            imageURLForWidth:
 IGMedia                            photo
-IGUser                             derivedProfilePicURL

@@ -319,6 +319,166 @@ static void RGNPostInApp(NSString *chatTitle, BOOL isGroup, NSString *threadId, 
     }];
 }
 
+#pragma mark - Photo previews (v16)
+
+// The Shortcuts trigger hands over text only, so a relayed "Sent a photo" has no picture. While
+// Regram runs, though, this file sees the message itself, and a DM photo's object carries the
+// address of its picture on Instagram's image servers. So: download it (a plain GET of that
+// image, nothing else is asked of Instagram), and put it on this chat's notification. Whichever
+// comes first, the relay's notification or this detection, they are paired for up to 90 s and
+// the notification is replaced in place, quietly, with the same content plus the picture.
+// Only photos and video covers of normal (permanent) messages: view-once and disappearing media
+// are never fetched. "photoPreviews": false in routes.json switches it off. The log gets the
+// size of the picture only, never the address.
+
+@protocol RGNInstagramPhotoShapes <NSObject>
+@optional
+- (id)imageURLForWidth:(double)width;     // IGPhoto
+- (id)url;                                // IGImageURL
+@end
+
+// The IGPhoto of a message that should get a picture, or nil.
+static id RGNPhotoObjectForMessage(id message) {
+    id content = [message respondsToSelector:@selector(content)] ? [message content] : nil;
+    id media = RGNIvarObject(content, "_media");
+    id permanent = RGNIvarObject(media, "_permanentMedia_permanentMedia");
+    if (!permanent) return nil;                         // view-once / disappearing / stickers: never
+    id photo = RGNIvarObject(permanent, "_photo_photo");
+    if (!photo) photo = RGNIvarObject(permanent, "_video_overlayPhoto");
+    if (!photo) photo = RGNIvarObject(permanent, "_videoMemo_videoMemoPhoto");
+    return photo;
+}
+
+static NSURL *RGNPhotoURL(id photo) {
+    if (![photo respondsToSelector:@selector(imageURLForWidth:)]) return nil;
+    Method m = class_getInstanceMethod(object_getClass(photo), @selector(imageURLForWidth:));
+    const char *types = m ? method_getTypeEncoding(m) : NULL;
+    if (!types || types[0] != '@') return nil;
+    id value = ((id (*)(id, SEL, double))objc_msgSend)(photo, @selector(imageURLForWidth:), 720.0);
+    if ([value isKindOfClass:[NSURL class]]) return value;
+    id url = RGNIvarObject(value, "_url");
+    if ([url isKindOfClass:[NSURL class]]) return url;
+    if ([value respondsToSelector:@selector(url)]) {
+        id u = [value url];
+        if ([u isKindOfClass:[NSURL class]]) return u;
+    }
+    return nil;
+}
+
+// thread identifier of the notification stack -> {file, time}
+static NSMutableDictionary<NSString *, NSDictionary *> *gRGNPhotos;
+
+static NSString *RGNPhotoFolder(void) {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *dir = [caches stringByAppendingPathComponent:@"RegramNotifier-photos"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+// Looks for this stack's recent notification without a picture and replaces it with one.
+static void RGNPhotoTryAttach(NSString *thread, NSString *tag, NSInteger attempt) {
+    NSDictionary *entry = nil;
+    @synchronized ([RGNIntentHandler class]) { entry = gRGNPhotos[thread]; }
+    if (!entry) return;
+    if (-[entry[@"time"] timeIntervalSinceNow] > 90) {
+        @synchronized ([RGNIntentHandler class]) { [gRGNPhotos removeObjectForKey:thread]; }
+        [[NSFileManager defaultManager] removeItemAtPath:entry[@"file"] error:nil];
+        RGNLog(@"photo: %@: no notification for this chat within 90 s, picture dropped", tag);
+        return;
+    }
+    UNUserNotificationCenter *center = RGNNotificationCenter();
+    [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
+        UNNotification *best = nil;
+        for (UNNotification *n in delivered) {
+            if (!RGNIsOurs(n) || n.request.content.attachments.count) continue;
+            if (![n.request.content.threadIdentifier isEqualToString:thread]) continue;
+            if (fabs([n.date timeIntervalSinceDate:entry[@"time"]]) > 90) continue;
+            if (!best || [n.date compare:best.date] == NSOrderedDescending) best = n;
+        }
+        if (!best) {
+            // Not there yet: the relay usually comes a few seconds after Regram sees the message.
+            static const double waits[] = {2, 4, 8, 15, 25, 40};
+            if (attempt < 6) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waits[attempt] * NSEC_PER_SEC)),
+                                            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ RGNPhotoTryAttach(thread, tag, attempt + 1); });
+            return;
+        }
+        @synchronized ([RGNIntentHandler class]) {
+            if (gRGNPhotos[thread] != entry) return;        // someone else took it
+            [gRGNPhotos removeObjectForKey:thread];
+        }
+        // The attachment moves the file into the notification store, so hand it a copy.
+        NSString *copy = [entry[@"file"] stringByAppendingString:@".att.jpg"];
+        [[NSFileManager defaultManager] copyItemAtPath:entry[@"file"] toPath:copy error:nil];
+        [[NSFileManager defaultManager] removeItemAtPath:entry[@"file"] error:nil];
+        NSError *attErr = nil;
+        UNNotificationAttachment *att = [UNNotificationAttachment attachmentWithIdentifier:@"photo"
+            URL:[NSURL fileURLWithPath:copy] options:@{UNNotificationAttachmentOptionsTypeHintKey: @"public.jpeg"} error:&attErr];
+        if (!att) { RGNLog(@"photo: %@: the picture could not be attached (%@ %ld)", tag, attErr.domain, (long)attErr.code); return; }
+        UNMutableNotificationContent *content = [best.request.content mutableCopy];
+        content.attachments = @[att];
+        content.sound = nil;                                 // it already alerted once
+        if (@available(iOS 15.0, *)) content.interruptionLevel = UNNotificationInterruptionLevelPassive;
+        [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:best.request.identifier content:content trigger:nil]
+                 withCompletionHandler:^(NSError *error) {
+            RGNLog(@"photo: %@: picture put on the %@ notification%@", tag,
+                   best.request.content.userInfo[kRGNInAppKey] ? @"in-app" : @"relayed",
+                   error ? [NSString stringWithFormat:@" FAILED %@ %ld", error.domain, (long)error.code] : @"");
+        }];
+    }];
+}
+
+// Called for each detected new message that Instagram would notify about.
+static void RGNPhotoForEvent(id message, NSString *chatTitle, BOOL isGroup, BOOL hideContent, NSString *tag) {
+    if (hideContent || !chatTitle || !RGNSettingBool(@"photoPreviews", YES)) return;
+    id photo = RGNPhotoObjectForMessage(message);
+    if (!photo) return;
+    NSURL *url = RGNPhotoURL(photo);
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!url || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
+        RGNLog(@"photo: %@: the message has a picture but its address could not be read", tag);
+        return;
+    }
+    NSString *thread = isGroup ? RGNGroupThread(chatTitle) : RGNThreadForTitle(chatTitle);
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReturnCacheDataElseLoad timeoutInterval:20];
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)response statusCode] : 0;
+        UIImage *image = data.length ? [UIImage imageWithData:data] : nil;
+        if (!image) { RGNLog(@"photo: %@: download failed (HTTP %ld%@)", tag, (long)status, error ? [NSString stringWithFormat:@", %@ %ld", error.domain, (long)error.code] : @""); return; }
+        // Re-encoded as JPEG, at most 1080 px on the long side: notifications show any size,
+        // and this way a WebP or HEIC original is never a problem.
+        CGSize size = image.size; CGFloat longSide = MAX(size.width, size.height), scale = longSide > 1080 ? 1080 / longSide : 1;
+        if (scale < 1) {
+            CGSize target = CGSizeMake(floor(size.width * scale), floor(size.height * scale));
+            UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat]; fmt.scale = 1;
+            image = [[[UIGraphicsImageRenderer alloc] initWithSize:target format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                [image drawInRect:CGRectMake(0, 0, target.width, target.height)];
+            }];
+        }
+        NSData *jpeg = UIImageJPEGRepresentation(image, 0.85);
+        NSString *file = [RGNPhotoFolder() stringByAppendingPathComponent:[[NSUUID UUID].UUIDString stringByAppendingString:@".jpg"]];
+        if (![jpeg writeToFile:file atomically:YES]) { RGNLog(@"photo: %@: could not save the picture", tag); return; }
+        NSDictionary *old = nil;
+        @synchronized ([RGNIntentHandler class]) {
+            if (!gRGNPhotos) gRGNPhotos = [NSMutableDictionary dictionary];
+            old = gRGNPhotos[thread];
+            gRGNPhotos[thread] = @{@"file": file, @"time": [NSDate date]};
+        }
+        if (old) [[NSFileManager defaultManager] removeItemAtPath:old[@"file"] error:nil];
+        RGNLog(@"photo: %@: picture downloaded (%lu KB), looking for its notification", tag, (unsigned long)(jpeg.length / 1024));
+        RGNPhotoTryAttach(thread, tag, 0);
+    }] resume];
+}
+
+// RGNApp.m: the extension just relayed something while Regram runs: try the waiting pictures now.
+void RGNPhotoRelayArrived(void) {
+    NSArray<NSString *> *threads = nil;
+    @synchronized ([RGNIntentHandler class]) { threads = gRGNPhotos.allKeys; }
+    for (NSString *thread in threads)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            RGNPhotoTryAttach(thread, @"relay", 6);         // one look only; the event's own retries continue
+        });
+}
+
 // Counters for the status line: do Instagram's inbox signals arrive at all while Regram is
 // in the background? (With Regram's "Stay Connected" off they may not; this is how we find out.)
 static NSInteger gRGNSignals = 0, gRGNSignalsOffScreen = 0, gRGNDetected = 0;
@@ -431,6 +591,10 @@ static void RGNScan(NSString *reason) {
                 NSDate *detected = [NSDate date];
                 RGNBadgeNoteInAppEvent();                    // Instagram has this message: its count is the truth
                 if (mode == RGNInAppPost && !onScreen && !silenced) RGNPostInApp(chatTitle, isGroup, threadId, viewer, tag, line, groupSender);
+                if (!onScreen && !silenced) {
+                    @try { RGNPhotoForEvent(message, chatTitle, isGroup, hideContent, tag); }
+                    @catch (NSException *e) { RGNLog(@"photo: %@: reading the picture failed (%@)", tag, e.name); }
+                }
                 RGNCompareWithRelay(chatTitle, isGroup, detected, tag);
                 if (events >= 20) break;                     // a flood means something is off
             }

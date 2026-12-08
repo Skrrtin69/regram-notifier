@@ -24,6 +24,7 @@
 extern void RGNForwardSetup(void);                               // RGNForward.m
 extern NSString *const kRGNFromRegramKey;
 extern void RGNInAppSetup(void);                                 // RGNInApp.m
+extern void RGNPhotoRelayArrived(void);                          // RGNInApp.m (v16 photo previews)
 extern void RGNInAppInboxMayHaveChanged(NSString *reason);
 
 #pragma mark - Notification delegate hooks
@@ -267,6 +268,7 @@ static void RGNInstallBadgeHooks(void) {
         dispatch_resume(heartbeat);
         RGNListenForRelays(^(uint32_t hash, NSTimeInterval when) {
             @try { RGNRelayWhileRunning(hash, when); } @catch (NSException *e) {}
+            @try { RGNPhotoRelayArrived(); } @catch (NSException *e) {}
         });
         RGNLog(@"badge: heartbeat started; while it is fresh the extension leaves the icon's number to Instagram");
     }

@@ -28,3 +28,4 @@ IGDirectThreadMetadata             hiddenChatInfo
 IGDirectPublishedThread            isOldMessageRequest
 IGDirectPublishedMessage           sendSilently
 IGDirectPublishedMessage           isHideInThread
+IGPhoto                            imageURLForWidth:

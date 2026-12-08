@@ -34,7 +34,7 @@ Not affiliated with Instagram, Meta, or the Regram developer.
 | Tap opens Regram | ❌ opens the official app¹ | ✅ | ✅ | ✅ |
 | Tap opens the right chat | ❌¹ | ✅ | ✅ | ✅ |
 | Message text in the notification | ✅ (official app) | ✅ | ✅ | ✅ |
-| Photo previews in the notification | ✅ (official app) | ❌ | ✅ | ✅ |
+| Photo previews in the notification | ✅ (official app) | ⚠️ while Regram runs in the background⁴ | ✅ | ✅ |
 | Unread badge on Regram's icon | ❌ | ✅ | ✅ | ✅ |
 | Regram's "saw your message" / "is typing" alerts, Regram in the background | ❌ don't show up² | ✅ | ✅ | ✅ |
 | Those alerts with Regram swiped away | ❌ | ❌³ | ❌³ | ❌³ |
@@ -49,6 +49,9 @@ appear. This add-on forwards them so they do.
 ³ Nobody gets these with Regram killed: they come from Regram itself, not from Instagram's
 servers, so Regram has to be running. Regram's *Run in Background* option (Silent Audio or
 Location) keeps it alive while it's in the app switcher, at the cost of battery.
+⁴ The Shortcuts trigger passes text only. While Regram is alive it sees the photo message
+itself, downloads the picture and quietly adds it to the notification a moment later. With
+Regram swiped away the notification stays text-only.
 
 In short: with a free Apple ID you already *get* notifications from the official app, but they
 belong to the wrong app. This add-on makes them Regram's, for free.
@@ -66,6 +69,8 @@ belong to the wrong app. This add-on makes them Regram's, for free.
   users and "send silently". Group messages show sender / group name / text.
 - **Regram's own alerts** ("saw your message", "is typing…") are forwarded so they actually
   appear, and a tap opens that person's chat.
+- **Photo previews** while Regram runs in the background: a DM photo (or a video's cover) is
+  added to its notification a moment after it arrives. Never for view-once or disappearing media.
 - **Story Groups** (optional, separate dylib): pick a saved group of people to hide a story from
   before posting.
 
@@ -151,8 +156,9 @@ tools/patch_ipa.sh path/to/Regram.ipa out/Regram_Notifier.ipa --with-storygroups
 Test it: run the action by hand with some text (the result should read **Posted**), then have
 someone DM you with the phone locked.
 
-Photos are not passed through by the Shortcuts trigger, so relayed notifications have no image
-previews.
+Photos are not passed through by the Shortcuts trigger. While Regram runs in the background it
+adds the picture to the notification itself (`photoPreviews`); with Regram closed, relayed
+notifications are text-only.
 
 ## Avoiding double notifications
 
@@ -202,6 +208,7 @@ Everything is in **Files > On My iPhone > Instagram** (Regram's container):
 | `regramAlertTap` | `"chat"` | Tap on such an alert: `"chat"`, `"regram"` (Regram's own handling) or `"both"`. |
 | `inAppMessages` | `"log"` | While Regram runs: `"post"` notifications for new messages itself, `"log"` only log them, `"off"`. |
 | `inAppBetweenOwnAccounts` | `true` | Also notify for messages between two of your own accounts. |
+| `photoPreviews` | `true` | While Regram runs, add the photo of a DM (or a video's cover) to its notification. |
 | `groupThreadRoute` | `instagram://direct-thread?thread_id={threadId}` | Where a tap on a group notification goes. |
 | `badgeEvidenceLog` | `false` | Diagnostic: log, per chat (as a 5-character code, never a name), why Instagram's count and the add-on's list differ, and write `badge_check.txt` (names, for you only). |
 | `badgePreferLeavingOut` | `""` | Diagnostic tie-break; leave empty unless you know why you need it. |
